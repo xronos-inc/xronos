@@ -14,6 +14,7 @@ struct Runtime;
 
 namespace sdk {
 
+class ByteSink;
 class Reactor;
 class BaseReaction;
 class PeriodicTimer;

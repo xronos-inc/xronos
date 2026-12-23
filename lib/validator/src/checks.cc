@@ -4,6 +4,7 @@
 #include "xronos/validator/checks.hh"
 
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -17,28 +18,16 @@
 
 namespace xronos::validator {
 
-namespace detail {
+namespace {
 
-// Utility to accumulate errors
-template <typename... Checks> auto run_checks(Checks&&... checks) -> nonstd::expected<void, std::vector<std::string>> {
-  std::vector<std::string> error_messages;
-
-  auto process_check = [&](auto&& result) {
-    if (!result) {
-      error_messages.insert(error_messages.end(), result.error().begin(), result.error().end());
-    }
-  };
-
-  (process_check(std::forward<Checks>(checks)()), ...); // fold-expression, calls all checks in sequence
-
-  if (!error_messages.empty()) {
-    return nonstd::unexpected(std::move(error_messages));
+void append_errors(std::vector<std::string>& error_messages,
+                   const nonstd::expected<void, std::vector<std::string>>& result) {
+  if (!result.has_value()) {
+    std::ignore = error_messages.insert(error_messages.end(), result.error().begin(), result.error().end());
   }
-
-  return {};
 }
 
-} // namespace detail
+} // namespace
 
 auto run_all_checks(const core::ReactorModel& model) -> nonstd::expected<void, std::vector<std::string>> {
   // The remaining checks assume the shapes the hierarchy rules guarantee.
@@ -47,11 +36,22 @@ auto run_all_checks(const core::ReactorModel& model) -> nonstd::expected<void, s
   if (auto result = check_hierarchy(model); !result.has_value()) {
     return result;
   }
-  return detail::run_checks(
-      [&] { return check_shutdown_reactions(model); }, [&] { return check_periodic_timers(model); },
-      [&] { return check_dependency_cycles(model); }, [&] { return check_reaction_handlers(model); },
-      [&] { return check_cross_boundary_serializers(model); }, [&] { return check_boundary_crossing_structure(model); },
-      [&] { return check_port_readback(model); }, [&] { return check_effects_on_connected_ports(model); });
+
+  std::vector<std::string> error_messages;
+  append_errors(error_messages, check_shutdown_reactions(model));
+  append_errors(error_messages, check_periodic_timers(model));
+  append_errors(error_messages, check_dependency_cycles(model));
+  append_errors(error_messages, check_reaction_handlers(model));
+  append_errors(error_messages, check_reaction_deadlines(model));
+  append_errors(error_messages, check_cross_boundary_serializers(model));
+  append_errors(error_messages, check_boundary_crossing_structure(model));
+  append_errors(error_messages, check_port_readback(model));
+  append_errors(error_messages, check_effects_on_connected_ports(model));
+
+  if (!error_messages.empty()) {
+    return nonstd::make_unexpected(std::move(error_messages));
+  }
+  return {};
 }
 
 // The runtimes invoke reaction handlers unchecked on the hot path; this
@@ -65,7 +65,25 @@ auto check_reaction_handlers(const core::ReactorModel& model) -> nonstd::expecte
   }
 
   if (!error_messages.empty()) {
-    return nonstd::unexpected{std::move(error_messages)};
+    return nonstd::make_unexpected(std::move(error_messages));
+  }
+
+  return {};
+}
+
+auto check_reaction_deadlines(const core::ReactorModel& model) -> nonstd::expected<void, std::vector<std::string>> {
+  std::vector<std::string> error_messages;
+  for (const auto& reaction : model.element_registry.elements_of_type<core::ReactionTag>()) {
+    const auto& deadline = core::get_properties<core::ReactionTag>(reaction).deadline;
+    if (deadline.has_value() && *deadline < core::Duration::zero()) {
+      error_messages.push_back(
+          fmt::format("Reaction deadlines must be zero or greater, but reaction {} has a deadline of {}.", reaction.fqn,
+                      *deadline));
+    }
+  }
+
+  if (!error_messages.empty()) {
+    return nonstd::make_unexpected(std::move(error_messages));
   }
 
   return {};
@@ -80,13 +98,13 @@ auto check_periodic_timers(const core::ReactorModel& model) -> nonstd::expected<
                                            timer.fqn, properties.period));
     }
     if (properties.offset < core::Duration::zero()) {
-      error_messages.push_back(fmt::format("Timer offsets must be positive, but timer {} has a period of {}.",
+      error_messages.push_back(fmt::format("Timer offsets must be zero or greater, but timer {} has an offset of {}.",
                                            timer.fqn, properties.offset));
     }
   }
 
   if (!error_messages.empty()) {
-    return nonstd::unexpected{std::move(error_messages)};
+    return nonstd::make_unexpected(std::move(error_messages));
   }
 
   return {};
@@ -112,7 +130,7 @@ auto check_effects_on_connected_ports(const core::ReactorModel& model)
   }
 
   if (!error_messages.empty()) {
-    return nonstd::unexpected{std::move(error_messages)};
+    return nonstd::make_unexpected(std::move(error_messages));
   }
 
   return {};

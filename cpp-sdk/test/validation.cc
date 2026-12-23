@@ -3,6 +3,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <string_view>
 
 #include "xronos/sdk.hh"
 #include "gtest/gtest.h"
@@ -258,11 +259,7 @@ TEST(validation, ThrowOnDeclareMetricEffectAfterStart) {
 TEST(validation, ThrowOnSetPortBeforeStart) {
   class TestReactor : public Reactor {
   public:
-    TestReactor(std::string_view name, const Context& context)
-        : Reactor{name, context} {
-      add_reaction<PokeReaction>("poke");
-    }
-    void poke() { poke_reaction_->poke(); }
+    using Reactor::Reactor;
 
   private:
     class PokeReaction : public Reaction<TestReactor> {
@@ -279,7 +276,10 @@ TEST(validation, ThrowOnSetPortBeforeStart) {
       void handler() final {}
     };
 
-    void assemble() final {}
+    void assemble() final {
+      add_reaction<PokeReaction>("poke");
+      poke_reaction_->poke();
+    }
     OutputPort<void> output_{"output", context()};
     PokeReaction* poke_reaction_{nullptr};
   };
@@ -287,7 +287,7 @@ TEST(validation, ThrowOnSetPortBeforeStart) {
   TestEnvironment env{};
   TestReactor test{"test", env.context()};
   try {
-    test.poke();
+    env.execute();
     FAIL() << "expected ValidationError";
   } catch (const ValidationError& error) {
     EXPECT_STREQ(error.what(), "Port test.output may not be set before execution has started.");
@@ -297,11 +297,7 @@ TEST(validation, ThrowOnSetPortBeforeStart) {
 TEST(validation, ThrowOnScheduleProgrammableTimerBeforeStart) {
   class TestReactor : public Reactor {
   public:
-    TestReactor(std::string_view name, const Context& context)
-        : Reactor{name, context} {
-      add_reaction<PokeReaction>("poke");
-    }
-    void poke() { poke_reaction_->poke(); }
+    using Reactor::Reactor;
 
   private:
     class PokeReaction : public Reaction<TestReactor> {
@@ -318,7 +314,10 @@ TEST(validation, ThrowOnScheduleProgrammableTimerBeforeStart) {
       void handler() final {}
     };
 
-    void assemble() final {}
+    void assemble() final {
+      add_reaction<PokeReaction>("poke");
+      poke_reaction_->poke();
+    }
     ProgrammableTimer<int> timer_{"timer", context()};
     PokeReaction* poke_reaction_{nullptr};
   };
@@ -326,7 +325,7 @@ TEST(validation, ThrowOnScheduleProgrammableTimerBeforeStart) {
   TestEnvironment env{};
   TestReactor test{"test", env.context()};
   try {
-    test.poke();
+    env.execute();
     FAIL() << "expected ValidationError";
   } catch (const ValidationError& error) {
     EXPECT_STREQ(error.what(), "Programmable timer test.timer may not be scheduled before execution has started.");
@@ -336,12 +335,9 @@ TEST(validation, ThrowOnScheduleProgrammableTimerBeforeStart) {
 TEST(validation, ThrowOnRecordMetricBeforeStart) {
   class TestReactor : public Reactor {
   public:
-    TestReactor(std::string_view name, const Context& context)
-        : Reactor{name, context} {
-      add_reaction<PokeReaction>("poke");
-    }
-    void poke_double() { poke_reaction_->poke_double(); }
-    void poke_int() { poke_reaction_->poke_int(); }
+    TestReactor(std::string_view name, const Context& context, bool record_int)
+        : Reactor{name, context}
+        , record_int_{record_int} {}
 
   private:
     class PokeReaction : public Reaction<TestReactor> {
@@ -359,35 +355,35 @@ TEST(validation, ThrowOnRecordMetricBeforeStart) {
       void handler() final {}
     };
 
-    void assemble() final {}
+    void assemble() final {
+      add_reaction<PokeReaction>("poke");
+      if (record_int_) {
+        poke_reaction_->poke_int();
+      } else {
+        poke_reaction_->poke_double();
+      }
+    }
     Metric metric_{"metric", context(), "description", "unit"};
     PokeReaction* poke_reaction_{nullptr};
+    bool record_int_;
   };
 
-  TestEnvironment env{};
-  TestReactor test{"test", env.context()};
-  try {
-    test.poke_double();
-    FAIL() << "expected ValidationError";
-  } catch (const ValidationError& error) {
-    EXPECT_STREQ(error.what(), "Metric test.metric may not be recorded before execution has started.");
-  }
-  try {
-    test.poke_int();
-    FAIL() << "expected ValidationError";
-  } catch (const ValidationError& error) {
-    EXPECT_STREQ(error.what(), "Metric test.metric may not be recorded before execution has started.");
+  for (const bool record_int : {false, true}) {
+    TestEnvironment env{};
+    TestReactor test{"test", env.context(), record_int};
+    try {
+      env.execute();
+      FAIL() << "expected ValidationError";
+    } catch (const ValidationError& error) {
+      EXPECT_STREQ(error.what(), "Metric test.metric may not be recorded before execution has started.");
+    }
   }
 }
 
 TEST(validation, ThrowOnTriggerShutdownBeforeStart) {
   class TestReactor : public Reactor {
   public:
-    TestReactor(std::string_view name, const Context& context)
-        : Reactor{name, context} {
-      add_reaction<PokeReaction>("poke");
-    }
-    void poke() { poke_reaction_->poke(); }
+    using Reactor::Reactor;
 
   private:
     class PokeReaction : public Reaction<TestReactor> {
@@ -404,14 +400,17 @@ TEST(validation, ThrowOnTriggerShutdownBeforeStart) {
       void handler() final {}
     };
 
-    void assemble() final {}
+    void assemble() final {
+      add_reaction<PokeReaction>("poke");
+      poke_reaction_->poke();
+    }
     PokeReaction* poke_reaction_{nullptr};
   };
 
   TestEnvironment env{};
   TestReactor test{"test", env.context()};
   try {
-    test.poke();
+    env.execute();
     FAIL() << "expected ValidationError";
   } catch (const ValidationError& error) {
     EXPECT_STREQ(error.what(), "Shutdown test.shutdown may not be triggered before execution has started.");
@@ -436,6 +435,245 @@ TEST(validation, ThrowOnDeclareShutdownEffectAfterStart) {
   TestEnvironment env{};
   TestReactor test{"test", env.context()};
   EXPECT_THROW(env.execute(), ValidationError);
+}
+
+TEST(validation, ThrowOnAddReactionOutsideAssemble) {
+  class TestReactor : public Reactor {
+  public:
+    TestReactor(std::string_view name, const Context& context)
+        : Reactor{name, context} {
+      add_reaction<OnStartup>("on_startup");
+    }
+
+  private:
+    class OnStartup : public Reaction<TestReactor> {
+      using Reaction<TestReactor>::Reaction;
+      Trigger<void> startup_trigger_{self().startup(), context()};
+      void handler() final {}
+    };
+
+    void assemble() final {}
+  };
+
+  TestEnvironment env{};
+  try {
+    TestReactor test{"test", env.context()};
+    FAIL() << "expected ValidationError";
+  } catch (const ValidationError& error) {
+    EXPECT_STREQ(error.what(),
+                 "Reaction test.on_startup may only be added from the assemble() function of its reactor.");
+  }
+}
+
+TEST(validation, ThrowOnReactionForAnotherReactorType) {
+  class OtherReactor : public Reactor {
+  public:
+    using Reactor::Reactor;
+
+    class OnStartup : public Reaction<OtherReactor> {
+      using Reaction<OtherReactor>::Reaction;
+      Trigger<void> startup_trigger_{self().startup(), context()};
+      void handler() final {}
+    };
+
+  private:
+    void assemble() final {}
+  };
+
+  class TestReactor : public Reactor {
+  public:
+    using Reactor::Reactor;
+
+  private:
+    void assemble() final { add_reaction<OtherReactor::OnStartup>("on_startup"); }
+  };
+
+  TestEnvironment env{};
+  TestReactor test{"test", env.context()};
+  try {
+    env.execute();
+    FAIL() << "expected ValidationError";
+  } catch (const ValidationError& error) {
+    EXPECT_STREQ(error.what(),
+                 "Reactor test is not of the reactor type that reaction test.on_startup is declared for.");
+  }
+}
+
+TEST(validation, AddReactionThroughOwnReactorSubobject) {
+  class Left : public Reactor {
+  public:
+    using Reactor::Reactor;
+    [[nodiscard]] auto ran() const -> bool { return ran_; }
+
+  private:
+    class OnStartup : public Reaction<Left> {
+      using Reaction<Left>::Reaction;
+      Trigger<void> startup_trigger_{self().startup(), context()};
+      void handler() final { self().ran_ = true; }
+    };
+
+    void assemble() final { add_reaction<OnStartup>("on_startup"); }
+    bool ran_{false};
+  };
+
+  class Right : public Reactor {
+  public:
+    using Reactor::Reactor;
+
+  private:
+    void assemble() final {}
+  };
+
+  // Has two Reactor subobjects. The reaction is added through the one of Left.
+  class TwoReactors : public Left, public Right {
+  public:
+    explicit TwoReactors(const Context& context)
+        : Left{"left", context}
+        , Right{"right", context} {}
+  };
+
+  TestEnvironment env{};
+  TwoReactors test{env.context()};
+  env.execute();
+  EXPECT_TRUE(test.ran());
+}
+
+TEST(validation, ThrowOnReactionForAnotherReactorSubobject) {
+  class Left : public Reactor {
+  public:
+    using Reactor::Reactor;
+
+    class OnStartup : public Reaction<Left> {
+      using Reaction<Left>::Reaction;
+      Trigger<void> startup_trigger_{self().startup(), context()};
+      void handler() final {}
+    };
+
+  private:
+    void assemble() final {}
+  };
+
+  class Right : public Reactor {
+  public:
+    using Reactor::Reactor;
+
+  private:
+    void assemble() final { add_reaction<Left::OnStartup>("on_startup"); }
+  };
+
+  // Has two Reactor subobjects. A dynamic_cast from the one of Right to Left
+  // succeeds as a cross-cast, but reaches the other one.
+  class TwoReactors : public Left, public Right {
+  public:
+    explicit TwoReactors(const Context& context)
+        : Left{"left", context}
+        , Right{"right", context} {}
+  };
+
+  TestEnvironment env{};
+  TwoReactors test{env.context()};
+  try {
+    env.execute();
+    FAIL() << "expected ValidationError";
+  } catch (const ValidationError& error) {
+    EXPECT_STREQ(error.what(),
+                 "Reactor right is not of the reactor type that reaction right.on_startup is declared for.");
+  }
+}
+
+namespace {
+
+// A base reactor whose constructor adds a reaction declared for a reactor
+// derived from it. Its constructor is defined after DerivedReactor, because
+// the reaction class must be complete.
+class BaseReactor : public Reactor {
+public:
+  BaseReactor(std::string_view name, const Context& context);
+
+private:
+  void assemble() final {}
+};
+
+class DerivedReactor : public BaseReactor {
+public:
+  using BaseReactor::BaseReactor;
+
+  class OnStartup : public Reaction<DerivedReactor> {
+    using Reaction<DerivedReactor>::Reaction;
+    void handler() final {}
+  };
+};
+
+BaseReactor::BaseReactor(std::string_view name, const Context& context)
+    : Reactor{name, context} {
+  add_reaction<DerivedReactor::OnStartup>("on_startup");
+}
+
+} // namespace
+
+TEST(validation, ThrowOnAddReactionForDerivedReactorInBaseConstructor) {
+  TestEnvironment env{};
+  try {
+    DerivedReactor test{"test", env.context()};
+    FAIL() << "expected ValidationError";
+  } catch (const ValidationError& error) {
+    EXPECT_STREQ(error.what(),
+                 "Reaction test.on_startup may only be added from the assemble() function of its reactor.");
+  }
+}
+
+TEST(validation, ThrowOnReactionPropertiesForwardedToAnotherReactionType) {
+  class OtherReactor : public Reactor {
+  public:
+    using Reactor::Reactor;
+
+    class OnStartup : public Reaction<OtherReactor> {
+      using Reaction<OtherReactor>::Reaction;
+      void handler() final {}
+    };
+
+  private:
+    void assemble() final {}
+  };
+
+  class TestReactor : public Reactor {
+  public:
+    using Reactor::Reactor;
+
+  private:
+    // Constructs a reaction declared for OtherReactor from the properties
+    // before the Reaction<TestReactor> base of OnStartup is constructed.
+    class Forwarder {
+    public:
+      explicit Forwarder(const ReactionProperties& properties)
+          : forwarded_{properties} {}
+
+    private:
+      OtherReactor::OnStartup forwarded_;
+    };
+
+    class OnStartup : public Forwarder, public Reaction<TestReactor> {
+    public:
+      explicit OnStartup(const ReactionProperties& properties)
+          : Forwarder{properties}
+          , Reaction<TestReactor>{properties} {}
+
+    private:
+      void handler() final {}
+    };
+
+    void assemble() final { add_reaction<OnStartup>("on_startup"); }
+  };
+
+  TestEnvironment env{};
+  TestReactor test{"test", env.context()};
+  try {
+    env.execute();
+    FAIL() << "expected ValidationError";
+  } catch (const ValidationError& error) {
+    EXPECT_STREQ(error.what(),
+                 "A Reaction<R> was constructed from ReactionProperties created for a reaction not declared for R.");
+  }
 }
 
 } // namespace xronos::sdk::test

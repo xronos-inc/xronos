@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <vector>
 
@@ -43,8 +44,10 @@ struct StrongDependency {
 
 class DependencyGraph {
 public:
-  [[nodiscard]] auto weak_dependencies() const noexcept -> const auto& { return weak_dependencies_; }
-  [[nodiscard]] auto strong_dependencies() const noexcept -> const auto& { return strong_dependencies_; }
+  [[nodiscard]] auto weak_dependencies() const& noexcept -> const auto& { return weak_dependencies_; }
+  [[nodiscard]] auto weak_dependencies() const&& -> const auto& = delete;
+  [[nodiscard]] auto strong_dependencies() const& noexcept -> const auto& { return strong_dependencies_; }
+  [[nodiscard]] auto strong_dependencies() const&& -> const auto& = delete;
 
   void init(const core::ReactorModel& model);
 
@@ -58,12 +61,12 @@ private:
   void add_strong_dependency(std::uint64_t from_uid, std::uint64_t to_uid,
                              std::optional<DependencyConnection> via_connection = std::nullopt,
                              std::optional<std::uint64_t> via_port = std::nullopt) {
-    strong_dependencies_[from_uid].emplace_back(
+    std::ignore = strong_dependencies_[from_uid].emplace_back(
         StrongDependency{.reaction_uid = to_uid, .via_connection = via_connection, .via_port = via_port});
   }
 
   void add_weak_dependency(std::uint64_t from_uid, std::uint64_t to_uid, core::Duration delay) {
-    weak_dependencies_[from_uid].emplace_back(WeakDependency{.delay = delay, .reaction_uid = to_uid});
+    std::ignore = weak_dependencies_[from_uid].emplace_back(WeakDependency{.delay = delay, .reaction_uid = to_uid});
   }
 
   struct ReactionInfo {
@@ -72,7 +75,7 @@ private:
 
     // Default comparison operator. Since `pos` is defined before `uid`, it will
     // sort reactions of the same reactor by their position.
-    auto operator<=>(const ReactionInfo&) const = default;
+    friend auto operator<=>(const ReactionInfo&, const ReactionInfo&) = default;
   };
 
   // key is an element uid, values are reaction uids

@@ -3,9 +3,8 @@
 # no demangled matching, so these are globs over the mangled names (which embed
 # the source identifiers); everything else is hidden, like the map's `local: *`.
 #
-# The compiled SDK API: the factory, the Environment constructor and members,
-# and DefaultRuntimeProvider (whose vtable/typeinfo live only here).
-_*create_default_program_context*
+# The compiled SDK API: the Environment constructor and members, and
+# DefaultRuntimeProvider (whose vtable/typeinfo live only here).
 _*Environment*
 _*DefaultRuntimeProvider*
 # Exception RTTI crossing the boundary (caught in user code and the inline glue,

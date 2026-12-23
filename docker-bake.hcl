@@ -1,6 +1,6 @@
 variable "CONTEXT_PREFIX" { default = "." }
 
-variable "XRONOS_VERSION" { default = "0.15.0" }
+variable "XRONOS_VERSION" { default = "0.16.0" }
 
 variable "ALL_PLATFORMS" { default = 0 }
 
@@ -192,7 +192,9 @@ target "xronos-py-wheel" {
   context = "${CONTEXT_PREFIX}/python-sdk"
   contexts = {
     py-venv = "target:py-venv-${replace(version, ".", "")}"
+    lib     = "target:xronos-lib-install"
     cpp-sdk = "target:xronos-cpp-sdk-install"
+    configs = "target:configs"
   }
   output    = ["${CONTEXT_PREFIX}/python-sdk/dist"]
   platforms = _platform_list

@@ -2,11 +2,11 @@ cmake_minimum_required(VERSION 3.28)
 
 project(xronos-sdk
   LANGUAGES CXX
-  VERSION "0.15.0"
+  VERSION "0.16.0"
   HOMEPAGE_URL "https://docs.xronos.com"
   DESCRIPTION "The Xronos C++ SDK for writing reactor programs."
 )
-set(PROJECT_VERSION "0.15.0")
+set(PROJECT_VERSION "0.16.0")
 
 # require C++ 20
 set(CMAKE_CXX_STANDARD 20 CACHE STRING "The C++ standard." FORCE)
@@ -24,14 +24,12 @@ set(BUILD_SHARED_DEFAULT ON)
 set(BUILD_TESTS_DEFAULT ON)
 set(BUILD_DOCS_DEFAULT OFF)
 set(BUILD_EXAMPLES_DEFAULT ON)
-set(STRICT_WARNINGS_DEFAULT ON)
 if(NOT "${CMAKE_SOURCE_DIR}" STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}")
   # Disable some features when building as a subproject
   set(INSTALL_DEFAULT OFF)
   set(BUILD_SHARED_DEFAULT OFF)
   set(BUILD_TESTS_DEFAULT OFF)
   set(BUILD_EXAMPLES_DEFAULT OFF)
-  set(STRICT_WARNINGS_DEFAULT OFF)
 endif()
 
 option(XRONOS_SDK_INSTALL "Generate installation target" ${INSTALL_DEFAULT})
@@ -40,7 +38,9 @@ option(XRONOS_SDK_BUILD_TESTS "Build the tests" ${BUILD_TESTS_DEFAULT})
 option(XRONOS_SDK_BUILD_EXAMPLES "Build the examples" ${BUILD_EXAMPLES_DEFAULT})
 option(XRONOS_SDK_BUILD_DOCS "Build API documentation using Doxygen" ${BUILD_DOCS_DEFAULT})
 
-option(XRONOS_STRICT_WARNINGS "Enable strict warnings and treat them as errors" ${STRICT_WARNINGS_DEFAULT})
+# lib declares this option as well, defaulting to off when lib is a
+# subproject. Declaring it first gives it this project's default.
+option(XRONOS_STRICT_WARNINGS "Enable strict warnings and treat them as errors" ${PROJECT_IS_TOP_LEVEL})
 
 option(XRONOS_SDK_ENABLE_DIAGRAMS "Enable exporting diagrams for visualization." ON)
 option(XRONOS_SDK_ENABLE_TELEMETRY "Enable the recording of telemetry data (enable_telemetry() also needs to be called by the program)." ON)
@@ -93,9 +93,14 @@ target_sources(
 if(xronos-lib_SOURCE_DIR)
   set(XRONOS_ABI_INCLUDE_DIR "${xronos-lib_SOURCE_DIR}/abi/include")
   set(XRONOS_VALUE_INCLUDE_DIR "${xronos-lib_SOURCE_DIR}/value/include")
+  set(XRONOS_ABI_VERSION_HEADER "${XRONOS_ABI_INCLUDE_DIR}/xronos/abi/version.hh")
 else()
   get_target_property(XRONOS_ABI_INCLUDE_DIR xronos::xronos-abi INTERFACE_INCLUDE_DIRECTORIES)
   get_target_property(XRONOS_VALUE_INCLUDE_DIR xronos::xronos-value INTERFACE_INCLUDE_DIRECTORIES)
+  # The installed package declares the ABI headers as a file set, whose
+  # include directory property is a generator expression rather than a path.
+  get_target_property(XRONOS_ABI_VERSION_HEADER xronos::xronos-abi HEADER_SET)
+  list(FILTER XRONOS_ABI_VERSION_HEADER INCLUDE REGEX "/xronos/abi/version\\.hh$")
 endif()
 target_include_directories(xronos-sdk-public-headers
   INTERFACE $<BUILD_INTERFACE:${XRONOS_ABI_INCLUDE_DIR}> $<BUILD_INTERFACE:${XRONOS_VALUE_INCLUDE_DIR}>)
@@ -112,8 +117,8 @@ endif()
 # default implementation -- the shared backend, the default runtime, and the
 # runtime-provider support -- in one artifact, shipped like the
 # pre-ABI libxronos-sdk.so. It exports the SDK's public symbols plus the
-# program-context factory (src/environment.cc) that the inline Environment
-# constructors call.
+# Environment constructor (src/environment.cc) that checks the ABI version and
+# that the inline Environment constructors call.
 add_library(xronos-sdk ${XRONOS_SDK_LIB_TYPE} src/environment.cc src/runtime_provider.cc)
 
 target_link_libraries(
@@ -139,8 +144,22 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
 endif()
 
 target_compile_features(xronos-sdk PUBLIC cxx_std_20)
-target_compile_options(xronos-sdk PRIVATE -Wall $<$<BOOL:${XRONOS_STRICT_WARNINGS}>:-Wextra -pedantic -Werror>)
-set_target_properties(xronos-sdk PROPERTIES VERSION "${PROJECT_VERSION}" SOVERSION 1)
+xronos_target_warnings(xronos-sdk)
+# The SOVERSION is the ABI major version. An executable built against an
+# earlier major version then fails to load, instead of calling the backend
+# through a vtable whose signatures have changed. Within a major version, the
+# exported Environment constructor rejects an executable compiled against a
+# newer minor version.
+if(NOT EXISTS "${XRONOS_ABI_VERSION_HEADER}")
+  message(FATAL_ERROR "Cannot find xronos/abi/version.hh of xronos-lib.")
+endif()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${XRONOS_ABI_VERSION_HEADER}")
+file(STRINGS "${XRONOS_ABI_VERSION_HEADER}" XRONOS_ABI_VERSION_MAJOR_LINE
+     REGEX "^inline constexpr std::uint32_t version_major = [0-9]+;$")
+if(NOT XRONOS_ABI_VERSION_MAJOR_LINE MATCHES "version_major = ([0-9]+)")
+  message(FATAL_ERROR "Cannot read version_major from ${XRONOS_ABI_VERSION_HEADER}.")
+endif()
+set_target_properties(xronos-sdk PROPERTIES VERSION "${PROJECT_VERSION}" SOVERSION "${CMAKE_MATCH_1}")
 
 add_library(xronos::xronos-sdk ALIAS xronos-sdk)
 add_library(xronos::xronos-sdk-public-headers ALIAS xronos-sdk-public-headers)

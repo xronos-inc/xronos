@@ -29,7 +29,7 @@
 // surface once a run is prepared -- is reachable from the backend (see
 // backend.hh).
 
-namespace xronos::abi::inline v1 {
+namespace xronos::abi::inline v2 {
 
 class Backend;
 
@@ -40,7 +40,9 @@ class Backend;
 // The first two fields carry the version gate itself and are therefore read
 // BEFORE the gate: they are frozen forever, across all major versions.
 // Everything after them is only read once the gate has passed and follows
-// the ordinary append-only growth rule.
+// the ordinary append-only growth rule. A host reads a field appended in
+// minor version N only from a descriptor whose `abi_version_minor` is at
+// least N, because an older module's descriptor ends before that field.
 struct NodeDescriptor {
   // ABI major/minor version the module was compiled against; the gate.
   std::uint32_t abi_version_major;
@@ -51,10 +53,13 @@ struct NodeDescriptor {
   const char* default_name;
 };
 
-// Pins the ABI 1.0 layout as a tripwire against accidental repacking;
-// append-only growth updates this alongside the minor version bump.
-// NOLINTNEXTLINE(*-magic-numbers)
-static_assert(sizeof(NodeDescriptor) == 24 && alignof(NodeDescriptor) == 8);
+// Pins the layout of `NodeDescriptor` as a tripwire against accidental
+// repacking; append-only growth updates these alongside the minor version
+// bump.
+// NOLINTBEGIN(*-magic-numbers)
+static_assert(sizeof(NodeDescriptor) == 24);
+static_assert(alignof(NodeDescriptor) == 8);
+// NOLINTEND(*-magic-numbers)
 
 // The host's handle on a created node: opaque, owned by the host, destroyed
 // with plain `delete` (safe across `.so` boundaries on Linux, see
@@ -63,29 +68,57 @@ static_assert(sizeof(NodeDescriptor) == 24 && alignof(NodeDescriptor) == 8);
 // host's own name resolution, so no further operations are needed.
 class Node {
 public:
+  Node() = default;
   virtual ~Node() = default;
+  Node(const Node&) = delete;
+  Node(Node&&) = delete;
+  auto operator=(const Node&) & -> Node& = delete;
+  auto operator=(Node&&) & -> Node& = delete;
 };
 
-// Entry-point contract for hosts resolving the module's symbols via dlsym.
+} // namespace xronos::abi::inline v2
+
+// The entry points of a node module. A well-formed node module defines all
+// three. The host calls `xronos_create_top_level_node` to create a top-level
+// node and `xronos_create_node` to create a node under a host reactor,
+// mirroring the backend's `register_top_level_reactor` and `register_reactor`.
 //
-// `xronos_node_descriptor` returns the module's descriptor (static storage,
-// never null for a well-formed module). The two creators construct the
-// registered node with the host-resolved name (never null or empty) against
-// the host's backend (never null, outlives the node): `xronos_create_node`
-// places it under the host reactor `parent` (a uid the host obtained from
-// this same backend), `xronos_create_top_level_node` places it at the top
-// level. The pair mirrors the backend's `register_reactor` /
-// `register_top_level_reactor`; a well-formed module exports both, and the
-// host picks one per placement. Ownership of the returned node transfers to
-// the host. Exceptions propagate natively out of the creators, like any
-// other cross-boundary exception.
+// The declarations carry default visibility, so a definition that omits the
+// attribute still exports its entry point from a node module built with
+// hidden visibility. The creators are not noexcept, because an exception
+// thrown by a creator propagates to the host.
+// codeql::misra_deviation_begin(xronos-entry-point-exported-from-shared-library)
+extern "C" {
+
+// Returns the node module's descriptor, which has static storage duration. A
+// well-formed node module never returns null.
+__attribute__((visibility("default"))) auto xronos_node_descriptor() -> const xronos::abi::NodeDescriptor*;
+
+// Constructs the registered node under the host reactor `parent` and transfers
+// ownership of it to the host. `name` is the host-resolved name and is never
+// null or empty. `backend` is never null and outlives the node. `parent` is a
+// uid the host obtained from the same backend.
+__attribute__((visibility("default"))) auto xronos_create_node(const char* name, xronos::abi::Backend* backend,
+                                                               xronos::abi::ElementUid parent) -> xronos::abi::Node*;
+
+// Constructs the registered node at the top level and transfers ownership of
+// it to the host. `name` and `backend` are as for `xronos_create_node`.
+__attribute__((visibility("default"))) auto xronos_create_top_level_node(const char* name,
+                                                                         xronos::abi::Backend* backend)
+    -> xronos::abi::Node*;
+
+} // extern "C"
+// codeql::misra_deviation_end(xronos-entry-point-exported-from-shared-library)
+
+namespace xronos::abi::inline v2 {
+
 inline constexpr const char* node_descriptor_symbol_name = "xronos_node_descriptor";
 inline constexpr const char* create_node_symbol_name = "xronos_create_node";
 inline constexpr const char* create_top_level_node_symbol_name = "xronos_create_top_level_node";
-using NodeDescriptorFunction = const NodeDescriptor* (*)();
-using CreateNodeFunction = Node* (*)(const char* name, Backend* backend, ElementUid parent);
-using CreateTopLevelNodeFunction = Node* (*)(const char* name, Backend* backend);
+using NodeDescriptorFunction = decltype(&xronos_node_descriptor);
+using CreateNodeFunction = decltype(&xronos_create_node);
+using CreateTopLevelNodeFunction = decltype(&xronos_create_top_level_node);
 
-} // namespace xronos::abi::inline v1
+} // namespace xronos::abi::inline v2
 
 #endif // XRONOS_ABI_NODE_HH

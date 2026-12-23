@@ -17,7 +17,12 @@ using MetricValue = std::variant<double, std::int64_t>;
 
 class MetricDataLogger {
 public:
+  MetricDataLogger() = default;
   virtual ~MetricDataLogger() = default;
+  MetricDataLogger(const MetricDataLogger&) = delete;
+  MetricDataLogger(MetricDataLogger&&) = delete;
+  auto operator=(const MetricDataLogger&) & -> MetricDataLogger& = delete;
+  auto operator=(MetricDataLogger&&) & -> MetricDataLogger& = delete;
 
   virtual void record(const core::Element& metric, const runtime::TimeAccess& time_access, MetricValue value) = 0;
 };
@@ -25,7 +30,7 @@ public:
 class NoopMetricDataLogger : public MetricDataLogger {
 public:
   void record([[maybe_unused]] const core::Element& metric, [[maybe_unused]] const runtime::TimeAccess& time_access,
-              [[maybe_unused]] MetricValue value) final {};
+              [[maybe_unused]] MetricValue value) final {}
 };
 
 class MetricDataLoggerProvider {

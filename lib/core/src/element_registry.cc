@@ -8,26 +8,24 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 
 #include "fmt/format.h"
 #include "nonstd/expected.hpp"
 #include "xronos/core/element.hh"
+#include "xronos/core/name.hh"
 
 namespace xronos::core {
 
 auto ElementRegistry::add_new_element(std::string_view name, ElementType type,
-                                      const std::optional<ElementID>& parent_uid) noexcept
+                                      const std::optional<ElementID>& parent_uid)
     -> nonstd::expected<std::reference_wrapper<const Element>, std::string> {
-  // The dot joins names into fully qualified names, so a name containing one
-  // would make those paths ambiguous. The other rejected characters carry
-  // syntax where fully qualified names serve as addresses: assignment lists
-  // join them with commas, and network key expressions reserve the rest.
-  if (name.empty() || name.find_first_of(". \t\n\v\f\r,/*$?#@") != std::string_view::npos) {
+  if (check_name(name).has_value()) {
     return nonstd::make_unexpected(
         fmt::format("Cannot create the {} \"{}\": element names must be non-empty and must not contain "
-                    "whitespace or any of \".,/*$?#@\".",
-                    core::element_type_as_string(type), name));
+                    "whitespace or any of \"{}\".",
+                    core::element_type_as_string(type), name, forbidden_name_characters));
   }
 
   ElementID uid = elements_.size();
@@ -41,6 +39,7 @@ auto ElementRegistry::add_new_element(std::string_view name, ElementType type,
 
   // preferring push_back() here over emplace_back() as it allows for
   // aggregate initialization with designated initializers
+  // codeql::misra_deviation_begin(xronos-allocation-sized-by-application)
   elements_.push_back(Element{
       .name = std::string{name},
       .fqn = std::move(fqn),
@@ -48,12 +47,20 @@ auto ElementRegistry::add_new_element(std::string_view name, ElementType type,
       .parent_uid = parent_uid,
       .type = std::move(type),
   });
+  // codeql::misra_deviation_end(xronos-allocation-sized-by-application)
   const auto& element = elements_.back();
-  fqns_.insert(element.fqn);
-  return elements_.back();
+  try {
+    std::ignore = fqns_.insert(element.fqn);
+  } catch (...) {
+    // An element missing from `fqns_` would let a later registration reuse
+    // its FQN.
+    elements_.pop_back();
+    throw;
+  }
+  return element;
 }
 
-auto ElementRegistry::get_element_by_fqn(std::string_view fqn) const -> const Element& {
+auto ElementRegistry::get_element_by_fqn(std::string_view fqn) const& -> const Element& {
   for (const Element& element : elements()) {
     if (element.fqn == fqn) {
       return element;
@@ -65,11 +72,12 @@ auto ElementRegistry::get_element_by_fqn(std::string_view fqn) const -> const El
 auto ElementRegistry::compute_fqn(std::string_view name, const std::optional<ElementID>& parent_uid) const
     -> std::string {
   if (!parent_uid.has_value()) {
+    // codeql::misra_deviation_next_line(xronos-allocation-sized-by-application)
     return std::string{name};
   }
 
   std::string_view parent_fqn = this->get(parent_uid.value()).fqn;
   return fmt::format("{}.{}", parent_fqn, name);
-};
+}
 
 } // namespace xronos::core

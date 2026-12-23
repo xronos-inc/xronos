@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "xronos/sdk.hh"
+#include "xronos/sdk/environment.hh"
 
 #include "gtest/gtest.h"
 
@@ -63,6 +64,50 @@ TEST(attributes, AddAttributesSucceedsWithoutDuplicates) {
       {"asil", std::string{"B"}},
       {"revision", 3.0},
   }));
+}
+
+TEST(attributes, AddAttributeSucceedsDuringAssembly) {
+  class AssemblingReactor : public Reactor {
+  public:
+    using Reactor::Reactor;
+
+    [[nodiscard]] auto added() const noexcept -> bool { return added_; }
+
+  private:
+    bool added_{false};
+
+    void assemble() final { added_ = add_attribute("asil", std::string{"B"}); }
+  };
+
+  TestEnvironment env{};
+  AssemblingReactor reactor{"reactor", env.context()};
+
+  env.execute();
+  EXPECT_TRUE(reactor.added());
+}
+
+TEST(attributes, AddAttributeFromReactionThrowsValidationError) {
+  class LateAttributeReactor : public Reactor {
+    using Reactor::Reactor;
+
+    class OnStartupReaction : public Reaction<LateAttributeReactor> {
+      using Reaction<LateAttributeReactor>::Reaction;
+      Trigger<void> startup_trigger_{self().startup(), context()};
+      void handler() final { self().add_attribute("asil", std::string{"B"}); }
+    };
+
+    void assemble() final { add_reaction<OnStartupReaction>("on_startup"); }
+  };
+
+  TestEnvironment env{};
+  LateAttributeReactor reactor{"reactor", env.context()};
+
+  try {
+    env.execute();
+    FAIL() << "expected execute() to rethrow the ValidationError";
+  } catch (const ValidationError& error) {
+    EXPECT_STREQ(error.what(), "Attributes may not be added once execution has started.");
+  }
 }
 
 } // namespace xronos::sdk::test

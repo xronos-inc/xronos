@@ -60,6 +60,7 @@ struct ConnectionSerialization;
 // boundary crossings reachable from one point in the tree without crossing
 // a further boundary. A nested segment lists its deserializing port as a
 // receiving port.
+// codeql::misra_deviation_next_line(xronos-allocation-sized-by-application)
 struct ConnectionSegment {
   std::vector<ReceivingPort> receiving_ports;
   std::vector<ConnectionSerialization> serializations;
@@ -77,6 +78,7 @@ struct ConnectionDeserialization {
 // with the serializer of the port named by `serialize_uid`, however many
 // deserializing ports the crossing has. Every crossing has at least one
 // deserializing port.
+// codeql::misra_deviation_next_line(xronos-allocation-sized-by-application)
 struct ConnectionSerialization {
   ElementID serialize_uid{};
   std::vector<ConnectionDeserialization> deserializations;
@@ -87,6 +89,7 @@ struct ConnectionTree {
   ConnectionSegment root;
 };
 
+// codeql::misra_deviation_next_line(xronos-allocation-sized-by-application)
 class ConnectionGraph {
 public:
   [[nodiscard]] auto has_incoming_connection(ElementID uid) const noexcept -> bool {
@@ -97,9 +100,10 @@ public:
       -> std::optional<std::reference_wrapper<const ConnectionProperties>>;
   auto add_connection(const ConnectionProperties& properties) noexcept -> bool;
 
-  [[nodiscard]] auto connections() const -> auto {
+  [[nodiscard]] auto connections() const& -> auto {
     return connections_ | std::views::transform([](const auto& pair) -> const auto& { return pair.second; });
   }
+  [[nodiscard]] auto connections() const&& -> auto = delete;
 
   // Derives the properties of the end-to-end connection from the origin port
   // to the given receiving port. This accumulates all individual connections

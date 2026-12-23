@@ -15,7 +15,9 @@
 
 namespace xronos::sdk::detail {
 
-[[nodiscard]] inline auto get_backend(const Context& context) noexcept -> abi::Backend& {
+// Throws std::bad_variant_access if `context` is valueless, as
+// ContextAccess::get_program_context does.
+[[nodiscard]] inline auto get_backend(const Context& context) -> abi::Backend& {
   return ContextAccess::get_program_context(context)->backend();
 }
 
@@ -26,6 +28,7 @@ template <class Fn> auto register_with_location(const Context& context, Fn&& reg
     return std::forward<Fn>(register_fn)();
   } catch (const InvalidNameError& error) {
     auto source_location = ContextAccess::get_source_location(context);
+    // codeql::misra_deviation_next_line(xronos-allocation-sized-by-application)
     throw InvalidNameError(std::string{source_location.file} + ":" + std::to_string(source_location.start_line) + ": " +
                            error.what());
   }

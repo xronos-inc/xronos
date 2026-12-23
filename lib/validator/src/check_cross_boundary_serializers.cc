@@ -5,6 +5,7 @@
 
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -22,16 +23,17 @@ namespace {
 // no serializer.
 void collect_ports_without_serializer(const core::ConnectionSegment& segment, const core::ReactorModel& model,
                                       std::set<core::ElementID>& ports_without_serializer) {
-  auto require_serializer = [&](core::ElementID uid) {
+  auto require_serializer = [&model, &ports_without_serializer](core::ElementID uid) {
     const auto& element = model.element_registry.get(uid);
     if (core::get_port_properties(element).serializer == nullptr) {
-      ports_without_serializer.insert(uid);
+      std::ignore = ports_without_serializer.insert(uid);
     }
   };
   for (const auto& serialization : segment.serializations) {
     require_serializer(serialization.serialize_uid);
     for (const auto& deserialization : serialization.deserializations) {
       require_serializer(deserialization.deserialize_uid);
+      // codeql::misra_deviation_next_line(xronos-recursion-bounded-by-application-structure)
       collect_ports_without_serializer(deserialization.segment, model, ports_without_serializer);
     }
   }
@@ -58,7 +60,7 @@ auto check_cross_boundary_serializers(const core::ReactorModel& model)
   }
 
   if (!error_messages.empty()) {
-    return nonstd::unexpected{std::move(error_messages)};
+    return nonstd::make_unexpected(std::move(error_messages));
   }
 
   return {};

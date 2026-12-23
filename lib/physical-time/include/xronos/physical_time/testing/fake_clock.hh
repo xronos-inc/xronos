@@ -20,7 +20,8 @@ class FakeClock final : public PhysicalClock {
 public:
   FakeClock() = default;
   explicit FakeClock(core::TimePoint start)
-      : now_{start} {}
+      : PhysicalClock{}
+      , now_{start} {}
 
   [[nodiscard]] auto now() const noexcept -> core::TimePoint final {
     std::scoped_lock lock{mutex_};

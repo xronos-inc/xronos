@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1-labs@sha256:ad43eec41369d9ef94412c0d1eb3203d12218d01da225afc92a3aeba3a0e7796
+# syntax=docker/dockerfile:1-labs@sha256:36366b12c1dffb228bb25e9feffb73707b93388f084f4927d2b7686dba29e76a
 
 FROM scratch AS src
 WORKDIR /xronos/python-sdk
@@ -6,6 +6,7 @@ COPY pyproject.toml README.md CMakeLists.txt LICENSE THIRD_PARTY_NOTICE .
 COPY --parents cpp src third-party-licenses .
 
 FROM py-venv AS common
+COPY --from=lib /install /install
 COPY --from=cpp-sdk /install /install
 COPY --from=src /xronos/python-sdk /xronos/python-sdk
 WORKDIR /xronos/python-sdk
@@ -16,6 +17,8 @@ ENV CMAKE_PREFIX_PATH=/install
 ENV LD_LIBRARY_PATH=/install/lib
 RUN . /venv/bin/activate && pip wheel . --no-deps
 RUN . /venv/bin/activate && auditwheel repair xronos-*.whl --strip
+RUN --mount=from=configs,source=/check-binaries.sh,target=/check-binaries.sh \
+    . /venv/bin/activate && bash /check-binaries.sh wheelhouse/xronos-*.whl
 
 FROM scratch AS wheel
 COPY --from=build-wheel /xronos/python-sdk/wheelhouse/xronos-*.whl /

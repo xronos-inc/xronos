@@ -16,12 +16,9 @@ set(CMAKE_COLOR_DIAGNOSTICS ON)
 # Generate compilation database
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-set(STRICT_WARNINGS_DEFAULT ON)
-if(NOT "${CMAKE_SOURCE_DIR}" STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}")
-  set(STRICT_WARNINGS_DEFAULT OFF)
-endif()
-
-option(XRONOS_STRICT_WARNINGS "Enable strict warnings and treat them as errors" ${STRICT_WARNINGS_DEFAULT})
+# lib declares this option as well, defaulting to off when lib is a
+# subproject. Declaring it first gives it this project's default.
+option(XRONOS_STRICT_WARNINGS "Enable strict warnings and treat them as errors" ${PROJECT_IS_TOP_LEVEL})
 
 include(FetchContent)
 if(${SKBUILD_STATE} STREQUAL "sdist")
@@ -47,6 +44,11 @@ else()
   )
 endif()
 FetchContent_MakeAvailable(xronos-sdk)
+if(NOT COMMAND xronos_target_warnings)
+  # The installed SDK package does not include lib's package, which defines
+  # xronos_target_warnings.
+  find_package(xronos-lib CONFIG REQUIRED)
+endif()
 
 
 find_package(Python 3.11.0...<3.16.0 REQUIRED COMPONENTS Interpreter
@@ -55,7 +57,7 @@ find_package(pybind11 CONFIG REQUIRED)
 
 python_add_library(_cpp_sdk MODULE "${CMAKE_CURRENT_SOURCE_DIR}/cpp/cpp_sdk.cc" WITH_SOABI)
 target_link_libraries(_cpp_sdk PRIVATE xronos::xronos-sdk pybind11::headers)
-target_compile_options(_cpp_sdk PRIVATE -Wall $<$<BOOL:${XRONOS_STRICT_WARNINGS}>:-Wextra -pedantic -Werror>)
+xronos_target_warnings(_cpp_sdk)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_link_options(_cpp_sdk PRIVATE -Wl,--exclude-libs,ALL)

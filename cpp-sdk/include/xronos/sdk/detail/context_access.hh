@@ -15,6 +15,9 @@
 
 namespace xronos::sdk::detail {
 
+// The overloads that take a Context apply std::visit to it, which throws
+// std::bad_variant_access if user code has made the Context valueless through
+// an emplace that throws. Those overloads are therefore not noexcept.
 struct ContextAccess {
   [[nodiscard]] static auto create_environment_context(const std::shared_ptr<ProgramContext>& program_context,
                                                        SourceLocationView source_location) noexcept
@@ -27,9 +30,8 @@ struct ContextAccess {
     return {program_context, reactor_uid, source_location};
   }
 
-  [[nodiscard]] static auto get_parent_uid(const Context& context) noexcept -> std::optional<std::uint64_t> {
-    return std::visit([](const auto& context) -> std::optional<std::uint64_t> { return get_parent_uid(context); },
-                      context);
+  [[nodiscard]] static auto get_parent_uid(const Context& context) -> std::optional<std::uint64_t> {
+    return std::visit([](const auto& ctx) -> std::optional<std::uint64_t> { return get_parent_uid(ctx); }, context);
   }
 
   [[nodiscard]] static auto get_parent_uid([[maybe_unused]] const EnvironmentContext& context) noexcept
@@ -49,9 +51,8 @@ struct ContextAccess {
       -> const std::shared_ptr<ProgramContext>& {
     return context.program_context_;
   }
-  [[nodiscard]] static auto get_program_context(const Context& context) noexcept
-      -> const std::shared_ptr<ProgramContext>& {
-    return std::visit([](auto& context) -> const auto& { return get_program_context(context); }, context);
+  [[nodiscard]] static auto get_program_context(const Context& context) -> const std::shared_ptr<ProgramContext>& {
+    return std::visit([](auto& ctx) -> const auto& { return get_program_context(ctx); }, context);
   }
 
   [[nodiscard]] static auto get_source_location(const EnvironmentContext& context) noexcept
@@ -61,8 +62,8 @@ struct ContextAccess {
   [[nodiscard]] static auto get_source_location(const ReactorContext& context) noexcept -> detail::SourceLocationView {
     return context.source_location_;
   }
-  [[nodiscard]] static auto get_source_location(const Context& context) noexcept -> detail::SourceLocationView {
-    return std::visit([](auto& context) { return get_source_location(context); }, context);
+  [[nodiscard]] static auto get_source_location(const Context& context) -> detail::SourceLocationView {
+    return std::visit([](auto& ctx) { return get_source_location(ctx); }, context);
   }
 };
 

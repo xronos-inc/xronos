@@ -14,12 +14,12 @@
 // dynamic linker (or libstdc++'s name-based fallback) can match them across
 // module boundaries; nothing may narrow the visibility of these types.
 //
-// Everything else thrown by the implementation crosses the boundary as an
-// ordinary, anonymous `std::exception` (native unwinding needs no
-// translation layer); only types listed here may be caught by name on the
-// other side.
+// Exceptions of every other type thrown by the implementation also
+// propagate natively. Besides the types listed here, SDK or user code can
+// catch by name only the standard library's exception types, whose typeinfo
+// `libstdc++.so` defines once per process.
 
-namespace xronos::abi::inline v1 {
+namespace xronos::abi::inline v2 {
 
 // Thrown by `Backend::register_*` when the element name is malformed
 // (empty, or containing whitespace or a reserved character) or already
@@ -39,6 +39,6 @@ public:
   using std::runtime_error::runtime_error;
 };
 
-} // namespace xronos::abi::inline v1
+} // namespace xronos::abi::inline v2
 
 #endif // XRONOS_ABI_EXCEPTIONS_HH

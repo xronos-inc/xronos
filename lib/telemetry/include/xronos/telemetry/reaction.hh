@@ -13,12 +13,22 @@ namespace xronos::telemetry {
 
 class ReactionSpanScope {
 public:
+  ReactionSpanScope() = default;
   virtual ~ReactionSpanScope() = default;
+  ReactionSpanScope(const ReactionSpanScope&) = delete;
+  ReactionSpanScope(ReactionSpanScope&&) = delete;
+  auto operator=(const ReactionSpanScope&) & -> ReactionSpanScope& = delete;
+  auto operator=(ReactionSpanScope&&) & -> ReactionSpanScope& = delete;
 };
 
 class ReactionSpanLogger {
 public:
+  ReactionSpanLogger() = default;
   virtual ~ReactionSpanLogger() = default;
+  ReactionSpanLogger(const ReactionSpanLogger&) = delete;
+  ReactionSpanLogger(ReactionSpanLogger&&) = delete;
+  auto operator=(const ReactionSpanLogger&) & -> ReactionSpanLogger& = delete;
+  auto operator=(ReactionSpanLogger&&) & -> ReactionSpanLogger& = delete;
 
   virtual auto record_reaction_span(std::uint64_t reaction_uid, const runtime::ProgramHandle& program_handle)
       -> std::unique_ptr<ReactionSpanScope> = 0;

@@ -5,6 +5,7 @@
 #define XRONOS_PHYSICAL_TIME_INTERRUPT_HH
 
 #include <stop_token>
+#include <tuple>
 #include <utility>
 
 namespace xronos::physical_time {
@@ -27,7 +28,8 @@ public:
   [[nodiscard]] auto interrupted() const noexcept -> bool { return token_.stop_requested(); }
 
   // The wrapped token, for a clock that waits on a std::condition_variable_any.
-  [[nodiscard]] auto stop_token() const noexcept -> const std::stop_token& { return token_; }
+  [[nodiscard]] auto stop_token() const& noexcept -> const std::stop_token& { return token_; }
+  [[nodiscard]] auto stop_token() const&& -> const std::stop_token& = delete;
 
 private:
   std::stop_token token_;
@@ -35,7 +37,7 @@ private:
 
 class InterruptSource {
 public:
-  void interrupt() noexcept { source_.request_stop(); }
+  void interrupt() noexcept { std::ignore = source_.request_stop(); }
 
   [[nodiscard]] auto interrupted() const noexcept -> bool { return source_.stop_requested(); }
 

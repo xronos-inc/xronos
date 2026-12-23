@@ -14,6 +14,13 @@ Checks: '
     -llvm-prefer-static-over-anonymous-namespace,
     -portability-template-virtual-member-function'
 WarningsAsErrors: '*'
+# GCC rejects -Wcomma and -Wextra-semi-stmt. A compiler guard in
+# xronos_target_warnings would pass them to clang builds only, and the CI
+# builds compile with GCC. The lint therefore enforces the two flags. In
+# ExtraArgs, they make clang-tidy fail on header files.
+ExtraArgsBefore:
+  - -Wcomma
+  - -Wextra-semi-stmt
 HeaderFilterRegex: 'xronos/.*\.hh'
 FormatStyle: none
 UseColor: true
@@ -25,7 +32,7 @@ CheckOptions:
   - key: readability-identifier-length.IgnoredParameterNames
     value: ^(to|it|_)$
   - key: cppcoreguidelines-special-member-functions.AllowSoleDefaultDtor
-    value: true
+    value: false
   - key: misc-include-cleaner.IgnoreHeaders
     value: bits/chrono.h;pybind11/detail/.*
   - key: modernize-use-trailing-return-type.TransformLambdas

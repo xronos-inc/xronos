@@ -7,20 +7,20 @@ following licenses. Full licenses and notices are provided in the
 ---
 
 Component: Abseil C++
-Version: Abseil LTS 20250512.1
+Version: Abseil LTS 20260526.0
 License: Apache License 2.0
 License text: https://www.apache.org/licenses/LICENSE-2.0
 Source: https://github.com/abseil/abseil-cpp
 
 For the full license text, see:
-[third-party-licenses/libabseil_LICENSE](third-party-licenses/libabseil_LICENSE)
+[third-party-licenses/abseil_LICENSE](third-party-licenses/abseil_LICENSE)
 
 ---
 
 Component: address_sorting
 License: BSD 3-Clause License
 License text: https://opensource.org/licenses/BSD-3-Clause
-Source: https://github.com/grpc/grpc/tree/v1.84.1/third_party/address_sorting
+Source: https://github.com/grpc/grpc/tree/v1.86.1/third_party/address_sorting
 
 For the full license text, see:
 [third-party-licenses/address_sorting_LICENSE](third-party-licenses/address_sorting_LICENSE)
@@ -28,7 +28,7 @@ For the full license text, see:
 ---
 
 Component: boringssl
-Version: 2b44a3701a4788e1ef866ddc7f143060a3d196c9
+Version: 3adc3d1aba162a578e2547f329fcce8659b8e89c
 License: Apache License 2.0
 License text: https://www.apache.org/licenses/LICENSE-2.0
 Source: https://boringssl.googlesource.com/boringssl
@@ -62,7 +62,7 @@ For the full license text, see:
 Component: {fmt}
 License: MIT
 License text: https://opensource.org/licenses/MIT
-Version: 12.2.0
+Version: 12.2.1
 Source: https://github.com/fmtlib/fmt
 
 For the full license text, see:
@@ -71,7 +71,7 @@ For the full license text, see:
 ---
 
 Component: gRPC
-Version: v1.84.1
+Version: v1.86.1
 License: Apache License 2.0
 License text: https://www.apache.org/licenses/LICENSE-2.0
 Source: https://github.com/grpc/grpc
@@ -82,7 +82,7 @@ For the full license text, see:
 ---
 
 Component: OpenTelemetry protocol (OTLP)
-Version: v1.8.0
+Version: v1.11.0
 License: Apache License 2.0
 License text: https://www.apache.org/licenses/LICENSE-2.0
 Source: https://github.com/open-telemetry/opentelemetry-proto
@@ -104,7 +104,7 @@ For the full license text, see:
 ---
 
 Component: protobuf
-Version: v31.1
+Version: v35.1
 License: BSD 3-Clause License
 License text: https://opensource.org/licenses/BSD-3-Clause
 Source: https://github.com/protocolbuffers/protobuf
@@ -139,7 +139,18 @@ For the full license text, see:
 Component: utf8_range
 License: MIT License
 License text: https://opensource.org/licenses/MIT
-Source: https://github.com/grpc/grpc/tree/v1.84.1/third_party/utf8_range
+Source: https://github.com/grpc/grpc/tree/v1.86.1/third_party/utf8_range
 
 For the full license text, see:
 [third-party-licenses/utf8_range_LICENSE](third-party-licenses/utf8_range_LICENSE)
+
+---
+
+Component: xxHash
+Version: 0.8.1
+License: BSD 2-Clause License
+License text: https://opensource.org/licenses/BSD-2-Clause
+Source: https://github.com/grpc/grpc/tree/v1.86.1/third_party/xxhash
+
+For the full license text, see:
+[third-party-licenses/xxhash_LICENSE](third-party-licenses/xxhash_LICENSE)

@@ -1,7 +1,9 @@
 cmake_minimum_required(VERSION 3.28)
 
-project(xronos-lib LANGUAGES CXX VERSION "0.15.0")
-set(PROJECT_VERSION "0.15.0")
+project(xronos-lib LANGUAGES CXX VERSION "0.16.0")
+set(PROJECT_VERSION "0.16.0")
+
+include(cmake/xronos-warnings.cmake)
 
 # require C++ 20
 set(CMAKE_CXX_STANDARD 20 CACHE STRING "The C++ standard." FORCE)
@@ -20,22 +22,15 @@ set(XRONOS_LOG_LEVEL 2 CACHE STRING "The xronos internal log level")
 
 set(INSTALL_DEFAULT ON)
 set(BUILD_TESTS_DEFAULT ON)
-set(STRICT_WARNINGS_DEFAULT ON)
 if(NOT "${CMAKE_SOURCE_DIR}" STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}")
   # Disable some features when building as a subproject
   set(INSTALL_DEFAULT OFF)
   set(BUILD_TESTS_DEFAULT OFF)
-  set(STRICT_WARNINGS_DEFAULT OFF)
 endif()
 
 option(XRONOS_LIB_INSTALL "Generate installation target" ${INSTALL_DEFAULT})
 option(XRONOS_LIB_INSTALL_HEADERS "Generate installation target for header files" ${INSTALL_DEFAULT})
 option(XRONOS_LIB_BUILD_TESTS "Build the tests" ${BUILD_TESTS_DEFAULT})
-
-# Warnings are fatal in our own builds. Builds on an unknown toolchain, such as
-# a user compiling from source, keep -Wall so diagnostics stay visible without
-# breaking the build.
-option(XRONOS_STRICT_WARNINGS "Enable strict warnings and treat them as errors" ${STRICT_WARNINGS_DEFAULT})
 
 option(XRONOS_LIB_WITH_GRAPH_EXPORTER "Include the graph exporter in the build" ON)
 option(XRONOS_LIB_WITH_OTEL "Include the otel telemetry backend in the build" ON)
@@ -132,9 +127,14 @@ if(XRONOS_LIB_INSTALL)
     COMPATIBILITY ExactVersion
   )
 
+  # The package config includes the warnings module from its own directory,
+  # in the build tree as well as in the install tree.
+  configure_file(cmake/xronos-warnings.cmake xronos-warnings.cmake COPYONLY)
+
   install(FILES
     ${CMAKE_CURRENT_BINARY_DIR}/xronos-libConfig.cmake
     ${CMAKE_CURRENT_BINARY_DIR}/xronos-libConfigVersion.cmake
+    ${CMAKE_CURRENT_BINARY_DIR}/xronos-warnings.cmake
     DESTINATION "share/cmake/xronos-lib"
   )
 endif()
@@ -179,12 +179,12 @@ if(XRONOS_LIB_WITH_OTEL)
   )
 endif()
 
-set(FORMAT_FILES ${LINT_FILES} ${VALUE_TEST_SOURCES})
+set(FORMAT_FILES ${LINT_FILES} ${UTIL_TEST_SOURCES} ${VALUE_TEST_SOURCES})
 if(XRONOS_LIB_WITH_GRAPH_EXPORTER)
   set(FORMAT_FILES ${FORMAT_FILES} ${GRAPH_EXPORTER_TEST_SOURCES})
 endif()
 if(XRONOS_LIB_WITH_OTEL)
-  set(FORMAT_FILES ${FORMAT_FILES} ${TELEMETRY_TEST_SOURCES})
+  set(FORMAT_FILES ${FORMAT_FILES} ${TELEMETRY_TEST_SOURCES} ${TELEMETRY_OTEL_TEST_SOURCES})
 endif()
 
 add_custom_target(xronos-lib-format

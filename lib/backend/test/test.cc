@@ -24,6 +24,7 @@
 #include <string>
 #include <thread>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "catch2/catch_test_macros.hpp"
@@ -59,9 +60,8 @@ private:
   std::function<void()> fn_;
 };
 
-template <class Interface, class Fn> auto make_callback(Fn&& fn) -> Interface* {
-  // NOLINTNEXTLINE(cppcoreguidelines-owning-memory): ownership transfers to the backend.
-  return new FunctionCallback<Interface>{std::forward<Fn>(fn)};
+template <class Interface, class Fn> auto make_callback(Fn&& fn) -> std::unique_ptr<Interface> {
+  return std::make_unique<FunctionCallback<Interface>>(std::forward<Fn>(fn));
 }
 
 // Runs the engine on a fresh default runtime, the way the SDK's backend
@@ -606,37 +606,6 @@ TEST_CASE("A trigger on a uid that is no physical event reports UnknownPhysicalE
   CHECK(unregistered_status == xronos::abi::TriggerStatus::UnknownPhysicalEvent);
 }
 
-// The lookup-based path stays for consumers compiled against ABI 1.0.
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
-TEST_CASE("The ABI 1.0 trigger path still delivers events", "[backend]") {
-  StopOnEventProgram program{};
-  REQUIRE(program.engine.validate().empty());
-
-  std::atomic<bool> done{false};
-  std::thread run_thread{[&program, &done]() {
-    run(program.engine, ExecutionProperties{.timeout = 10s});
-    done.store(true);
-  }};
-
-  // Poll the lookup facade until run() publishes the prepared program, then
-  // fire until the shutdown reaction ends the run. The status-less trigger
-  // gives no feedback, so fires before the live window opens are simply
-  // dropped and the loop fires again.
-  xronos::abi::ExternalTrigger* trigger{nullptr};
-  while (trigger == nullptr) {
-    trigger = program.engine.abi().runtime_backend().get_external_trigger(program.event);
-  }
-  while (!done.load()) {
-    trigger->trigger(xronos::value::make<xronos::abi::Void>());
-    std::this_thread::sleep_for(1ms);
-  }
-  run_thread.join();
-
-  CHECK(program.executions >= 1);
-}
-#pragma GCC diagnostic pop
-
 TEST_CASE("Triggers racing the end of a run drain before teardown", "[backend]") {
   constexpr std::size_t worker_count = 4;
   // The interesting interleavings -- a delivery in flight while run()
@@ -807,6 +776,34 @@ TEST_CASE("A stop requested before the run starts is honored once it starts", "[
   run(engine);
 
   CHECK(timer_firings == 0);
+  CHECK(shutdown_firings == 1);
+}
+
+TEST_CASE("A stop requested before the run abandons the startup events", "[backend]") {
+  xronos::backend::Engine engine{};
+  auto& abi_backend = engine.abi();
+  auto reactor = abi_backend.register_top_level_reactor("main");
+  auto startup = abi_backend.register_startup("startup", reactor);
+  auto shutdown = abi_backend.register_shutdown("shutdown", reactor);
+
+  int startup_firings{0};
+  int shutdown_firings{0};
+  auto startup_reaction = abi_backend.register_reaction(
+      "count_startup", reactor,
+      make_callback<xronos::abi::ReactionHandler>([&startup_firings]() { startup_firings++; }), 1);
+  abi_backend.register_reaction_trigger(startup_reaction, startup);
+  auto shutdown_reaction = abi_backend.register_reaction(
+      "count_shutdown", reactor,
+      make_callback<xronos::abi::ReactionHandler>([&shutdown_firings]() { shutdown_firings++; }), 2);
+  abi_backend.register_reaction_trigger(shutdown_reaction, shutdown);
+
+  engine.assemble();
+  REQUIRE(engine.validate().empty());
+
+  engine.request_stop();
+  run(engine);
+
+  CHECK(startup_firings == 0);
   CHECK(shutdown_firings == 1);
 }
 
@@ -1045,6 +1042,51 @@ TEST_CASE("Effect declarations are rejected once a run is prepared", "[backend]"
   CHECK_THROWS_AS(abi_backend.register_reaction_effect(reaction, output), xronos::abi::ValidationError);
 }
 
+TEST_CASE("Attributes added by an assemble callback are kept", "[backend]") {
+  xronos::backend::Engine engine{};
+  auto& abi_backend = engine.abi();
+  auto reactor = abi_backend.register_top_level_reactor("main");
+  bool added{false};
+  abi_backend.register_assemble_callback(reactor, make_callback<xronos::abi::AssembleCallback>([&]() {
+                                           added = abi_backend.add_attribute(reactor, "key", std::string{"value"});
+                                         }));
+  engine.assemble();
+  CHECK(added);
+  auto attributes = engine.attribute_manager().get_attributes(reactor, engine.model().element_registry);
+  CHECK(std::get<std::string>(attributes.at("key")) == "value");
+}
+
+TEST_CASE("Attributes are rejected once assembly has completed", "[backend]") {
+  xronos::backend::Engine engine{};
+  auto& abi_backend = engine.abi();
+  auto reactor = abi_backend.register_top_level_reactor("main");
+  REQUIRE(abi_backend.add_attribute(reactor, "existing", std::string{"value"}));
+  engine.assemble();
+
+  CHECK_THROWS_WITH((void)abi_backend.add_attribute(reactor, "key", std::string{"value"}),
+                    "Attributes may not be added once execution has started.");
+  CHECK_THROWS_AS((void)abi_backend.add_attribute(reactor, "flag", true), xronos::abi::ValidationError);
+  CHECK_THROWS_AS((void)abi_backend.add_attribute(reactor, "count", std::int64_t{3}), xronos::abi::ValidationError);
+  CHECK_THROWS_AS((void)abi_backend.add_attribute(reactor, "ratio", 0.5), xronos::abi::ValidationError);
+  // The rejection takes precedence over the duplicate key.
+  CHECK_THROWS_AS((void)abi_backend.add_attribute(reactor, "existing", std::string{"other"}),
+                  xronos::abi::ValidationError);
+
+  auto attributes = engine.attribute_manager().get_attributes(reactor, engine.model().element_registry);
+  CHECK(attributes.size() == 1);
+  CHECK(std::get<std::string>(attributes.at("existing")) == "value");
+}
+
+TEST_CASE("Attributes are rejected after an assemble callback throws", "[backend]") {
+  xronos::backend::Engine engine{};
+  auto& abi_backend = engine.abi();
+  auto reactor = abi_backend.register_top_level_reactor("main");
+  abi_backend.register_assemble_callback(reactor, make_callback<xronos::abi::AssembleCallback>(
+                                                      []() { throw std::runtime_error{"assembly failed"}; }));
+  CHECK_THROWS_AS(engine.assemble(), std::runtime_error);
+  CHECK_THROWS_AS((void)abi_backend.add_attribute(reactor, "key", std::string{"value"}), xronos::abi::ValidationError);
+}
+
 TEST_CASE("A null reaction handler is rejected", "[backend]") {
   xronos::backend::Engine engine{};
   auto& abi_backend = engine.abi();
@@ -1074,8 +1116,8 @@ public:
       : destroyed_{destroyed} {}
   TrackingSerializer(const TrackingSerializer&) = delete;
   TrackingSerializer(TrackingSerializer&&) = delete;
-  auto operator=(const TrackingSerializer&) -> TrackingSerializer& = delete;
-  auto operator=(TrackingSerializer&&) -> TrackingSerializer& = delete;
+  auto operator=(const TrackingSerializer&) & -> TrackingSerializer& = delete;
+  auto operator=(TrackingSerializer&&) & -> TrackingSerializer& = delete;
   ~TrackingSerializer() final { destroyed_.get() = true; }
 
   void serialize(const xronos::abi::AnyValue& /*value*/, xronos::abi::ByteSink& /*sink*/) final {}
@@ -1087,10 +1129,8 @@ private:
   std::reference_wrapper<bool> destroyed_;
 };
 
-// Released into the caller, which hands it to the backend and so takes
-// ownership of it.
-auto make_serializer(bool& destroyed) -> xronos::abi::PortSerializer* {
-  return std::make_unique<TrackingSerializer>(destroyed).release();
+auto make_serializer(bool& destroyed) -> std::unique_ptr<xronos::abi::PortSerializer> {
+  return std::make_unique<TrackingSerializer>(destroyed);
 }
 
 TEST_CASE("Every model mutation outdates an earlier validation", "[backend]") {
@@ -1248,6 +1288,168 @@ TEST_CASE("An export replaces codecs the port already carries", "[backend]") {
   CHECK_FALSE(export_destroyed);
 }
 
+TEST_CASE("Setters reject an element of the wrong kind", "[backend]") {
+  xronos::backend::Engine engine{};
+  auto& abi_backend = engine.abi();
+  auto reactor = abi_backend.register_top_level_reactor("main");
+  auto port = abi_backend.register_input_port("in", reactor);
+  auto timer = abi_backend.register_periodic_timer("timer", reactor, 1ms, 10ms);
+
+  SECTION("a timer offset on a port") {
+    CHECK_THROWS_AS(abi_backend.set_periodic_timer_offset(port, 2ms), std::invalid_argument);
+    CHECK_THROWS_WITH(abi_backend.set_periodic_timer_offset(port, 2ms),
+                      "Cannot set the offset of main.in because it is an input port, not a periodic timer.");
+  }
+  SECTION("a timer period on a port") {
+    CHECK_THROWS_AS(abi_backend.set_periodic_timer_period(port, 5ms), std::invalid_argument);
+  }
+  SECTION("a serializer on a timer") {
+    bool destroyed{false};
+    CHECK_THROWS_AS(abi_backend.set_port_serializer(timer, make_serializer(destroyed)), std::invalid_argument);
+    // Ownership transferred on the rejected call.
+    CHECK(destroyed);
+  }
+  SECTION("an export of a timer") {
+    bool destroyed{false};
+    CHECK_THROWS_AS(abi_backend.export_port(reactor, timer, "acme.Pose", "json.v1", make_serializer(destroyed)),
+                    std::invalid_argument);
+    CHECK(destroyed);
+  }
+}
+
+TEST_CASE("Registering under a parent uid that names no element is rejected", "[backend]") {
+  xronos::backend::Engine engine{};
+  auto& abi_backend = engine.abi();
+  auto reactor = abi_backend.register_top_level_reactor("main");
+  const ElementUid unknown_uid{reactor + 1000};
+
+  CHECK_THROWS_AS((void)abi_backend.register_reactor("r", unknown_uid), std::out_of_range);
+  CHECK_THROWS_AS((void)abi_backend.register_input_port("in", unknown_uid), std::out_of_range);
+  CHECK_THROWS_AS((void)abi_backend.register_output_port("out", unknown_uid), std::out_of_range);
+  CHECK_THROWS_AS((void)abi_backend.register_periodic_timer("timer", unknown_uid, 0ms, 1ms), std::out_of_range);
+  CHECK_THROWS_AS((void)abi_backend.register_programmable_timer("timer", unknown_uid), std::out_of_range);
+  CHECK_THROWS_AS((void)abi_backend.register_physical_event("event", unknown_uid), std::out_of_range);
+  CHECK_THROWS_AS((void)abi_backend.register_startup("startup", unknown_uid), std::out_of_range);
+  CHECK_THROWS_AS((void)abi_backend.register_shutdown("shutdown", unknown_uid), std::out_of_range);
+  CHECK_THROWS_AS(
+      (void)abi_backend.register_reaction("r", unknown_uid, make_callback<xronos::abi::ReactionHandler>([]() {}), 1),
+      std::out_of_range);
+  CHECK_THROWS_AS((void)abi_backend.register_reaction_with_deadline(
+                      "r", unknown_uid, make_callback<xronos::abi::ReactionHandler>([]() {}), 1, 1ms),
+                  std::out_of_range);
+  CHECK_THROWS_AS((void)abi_backend.register_metric("metric", unknown_uid, "", ""), std::out_of_range);
+}
+
+TEST_CASE("A rejected reaction registration destroys its handler", "[backend]") {
+  xronos::backend::Engine engine{};
+  auto& abi_backend = engine.abi();
+  auto reactor = abi_backend.register_top_level_reactor("main");
+  const ElementUid unknown_uid{reactor + 1000};
+  auto token = std::make_shared<int>(0);
+  const std::weak_ptr<int> watch{token};
+
+  SECTION("without a deadline") {
+    CHECK_THROWS_AS((void)abi_backend.register_reaction(
+                        "r", unknown_uid, make_callback<xronos::abi::ReactionHandler>([token]() {}), 1),
+                    std::out_of_range);
+  }
+  SECTION("with a deadline") {
+    CHECK_THROWS_AS((void)abi_backend.register_reaction_with_deadline(
+                        "r", unknown_uid, make_callback<xronos::abi::ReactionHandler>([token]() {}), 1, 1ms),
+                    std::out_of_range);
+  }
+  // The rejected call destroyed the handler and with it the handler's copy of
+  // `token`.
+  token.reset();
+  CHECK(watch.expired());
+}
+
+TEST_CASE("Assembly calls reject a uid that names no element", "[backend]") {
+  xronos::backend::Engine engine{};
+  auto& abi_backend = engine.abi();
+  auto reactor = abi_backend.register_top_level_reactor("main");
+  const ElementUid unknown_uid{reactor + 1000};
+
+  SECTION("registering an assemble callback") {
+    auto token = std::make_shared<int>(0);
+    const std::weak_ptr<int> watch{token};
+    CHECK_THROWS_AS(abi_backend.register_assemble_callback(
+                        unknown_uid, make_callback<xronos::abi::AssembleCallback>([token]() {})),
+                    std::out_of_range);
+    // The rejected call destroyed the callback and with it the callback's
+    // copy of `token`.
+    token.reset();
+    CHECK(watch.expired());
+  }
+  SECTION("unregistering an assemble callback") {
+    CHECK_THROWS_AS(abi_backend.unregister_assemble_callback(unknown_uid), std::out_of_range);
+  }
+  SECTION("adding an attribute") {
+    CHECK_THROWS_AS((void)abi_backend.add_attribute(unknown_uid, "key", std::string{"value"}), std::out_of_range);
+    CHECK_THROWS_AS((void)abi_backend.add_attribute(unknown_uid, "flag", true), std::out_of_range);
+    CHECK_THROWS_AS((void)abi_backend.add_attribute(unknown_uid, "count", std::int64_t{3}), std::out_of_range);
+    CHECK_THROWS_AS((void)abi_backend.add_attribute(unknown_uid, "ratio", 0.5), std::out_of_range);
+  }
+  SECTION("registering a source location") {
+    CHECK_THROWS_AS(abi_backend.register_source_location(unknown_uid, xronos::abi::SourceLocation{}),
+                    std::out_of_range);
+  }
+}
+
+TEST_CASE("Lookups during a run return nullptr for a uid that names no element or the wrong kind", "[backend]") {
+  xronos::backend::Engine engine{};
+  auto& abi_backend = engine.abi();
+  auto& runtime_backend = abi_backend.runtime_backend();
+  auto reactor = abi_backend.register_top_level_reactor("main");
+  auto startup = abi_backend.register_startup("startup", reactor);
+  auto metric = abi_backend.register_metric("metric", reactor, "", "");
+  const ElementUid unknown_uid{metric + 1000};
+
+  // The handler records whether each lookup returned nullptr, and the checks
+  // run after the run returns.
+  struct Results {
+    bool trigger_of_unknown_reaction{false};
+    bool unknown_trigger{false};
+    bool unknown_settable_effect{false};
+    bool unknown_schedulable_effect{false};
+    bool unknown_shutdown_effect{false};
+    bool unknown_metric{false};
+    bool recorder_for_reactor_is_null{false};
+    bool recorder_for_startup_is_null{false};
+    bool recorder_for_metric_is_set{false};
+  } results{};
+  ElementUid reaction{};
+  reaction = abi_backend.register_reaction(
+      "r", reactor, make_callback<xronos::abi::ReactionHandler>([&]() {
+        results.trigger_of_unknown_reaction = runtime_backend.get_trigger(unknown_uid, startup) == nullptr;
+        results.unknown_trigger = runtime_backend.get_trigger(reaction, unknown_uid) == nullptr;
+        results.unknown_settable_effect = runtime_backend.get_settable_effect(reaction, unknown_uid) == nullptr;
+        results.unknown_schedulable_effect = runtime_backend.get_schedulable_effect(reaction, unknown_uid) == nullptr;
+        results.unknown_shutdown_effect = runtime_backend.get_shutdown_effect(reaction, unknown_uid) == nullptr;
+        results.unknown_metric = runtime_backend.get_metric_recorder(unknown_uid) == nullptr;
+        results.recorder_for_reactor_is_null = runtime_backend.get_metric_recorder(reactor) == nullptr;
+        results.recorder_for_startup_is_null = runtime_backend.get_metric_recorder(startup) == nullptr;
+        results.recorder_for_metric_is_set = runtime_backend.get_metric_recorder(metric) != nullptr;
+      }),
+      1);
+  abi_backend.register_reaction_trigger(reaction, startup);
+
+  engine.assemble();
+  REQUIRE(engine.validate().empty());
+  run(engine);
+
+  CHECK(results.trigger_of_unknown_reaction);
+  CHECK(results.unknown_trigger);
+  CHECK(results.unknown_settable_effect);
+  CHECK(results.unknown_schedulable_effect);
+  CHECK(results.unknown_shutdown_effect);
+  CHECK(results.unknown_metric);
+  // A uid that names an element of another kind yields no recorder either.
+  CHECK(results.recorder_for_reactor_is_null);
+  CHECK(results.recorder_for_startup_is_null);
+  CHECK(results.recorder_for_metric_is_set);
+}
+
 // Counts calls per direction, so a test can see which codec handled a value.
 struct CodecCounters {
   int serialized{0};
@@ -1325,10 +1527,8 @@ public:
   }
 };
 
-// Released into the caller, which hands the codec to the backend and so
-// transfers ownership of it.
-template <class Codec, class... Args> auto make_codec(Args&&... args) -> xronos::abi::PortSerializer* {
-  return std::make_unique<Codec>(std::forward<Args>(args)...).release();
+template <class Codec, class... Args> auto make_codec(Args&&... args) -> std::unique_ptr<xronos::abi::PortSerializer> {
+  return std::make_unique<Codec>(std::forward<Args>(args)...);
 }
 
 // Registers a reaction that sets `port` to `value` on startup.

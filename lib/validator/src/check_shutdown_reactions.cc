@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <ranges>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -28,8 +29,8 @@ auto check_shutdown_reactions(const core::ReactorModel& model) -> nonstd::expect
         })) {
       auto effects_view = model.reaction_dependency_registry.get_effects(reaction.uid);
       if (!effects_view.empty()) {
-        auto fqn_of = [&](std::uint64_t uid) -> const std::string& { return model.element_registry.get(uid).fqn; };
-        error_messages.emplace_back(
+        auto fqn_of = [&model](std::uint64_t uid) -> const std::string& { return model.element_registry.get(uid).fqn; };
+        std::ignore = error_messages.emplace_back(
             fmt::format("Reactions triggered by shutdown may not have any effects. The reaction {} is triggered "
                         "by a shutdown event and has effects on {}.",
                         reaction.fqn, fmt::join(std::views::transform(effects_view, fqn_of), ", ")));
@@ -38,7 +39,7 @@ auto check_shutdown_reactions(const core::ReactorModel& model) -> nonstd::expect
   }
 
   if (!error_messages.empty()) {
-    return nonstd::unexpected{std::move(error_messages)};
+    return nonstd::make_unexpected(std::move(error_messages));
   }
 
   return {};

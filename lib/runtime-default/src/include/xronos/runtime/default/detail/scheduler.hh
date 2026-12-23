@@ -37,9 +37,6 @@ struct Reaction {
   std::uint64_t index;
   std::uint64_t uid;
   std::reference_wrapper<abi::ReactionHandler> handler;
-
-  auto operator<=>(const Reaction& other) const noexcept { return index <=> other.index; }
-  auto operator==(const Reaction& other) const noexcept { return index == other.index; }
 };
 
 // The value an element holds at the current tag.
@@ -47,7 +44,8 @@ class PresentValue {
 public:
   // The empty value means that no event is present; valueless events carry a
   // boxed `abi::Void`.
-  [[nodiscard]] auto get() const noexcept -> const abi::AnyValue& { return value_; }
+  [[nodiscard]] auto get() const& noexcept -> const abi::AnyValue& { return value_; }
+  [[nodiscard]] auto get() const&& -> const abi::AnyValue& = delete;
 
   void set(abi::AnyValue&& value) { value_ = std::move(value); }
   void clear() { value_.reset(); }
@@ -66,14 +64,20 @@ public:
   auto trigger_physical_event(std::uint64_t element_uid, abi::AnyValue&& value) -> abi::TriggerStatus;
   // The next batch of events at one tag, or empty once max_tag is reached.
   // A stop request makes a blocked call return empty without waiting, so the
-  // event loop ends promptly.
+  // event loop ends promptly. Once the clock reaches max_tag with no tag
+  // before it, the call returns empty and the queue rejects every later
+  // physical event as Stopped. The caller has finished every tag before
+  // max_tag, so no physical event may land before it afterwards.
   auto wait_until_next_event(const logical_time::Tag& max_tag)
       -> std::map<logical_time::Tag, std::vector<Event>>::node_type {
     return next_event(max_tag, true);
   }
   // The events at the shutdown tag. Runs after a stop already ended the
   // event loop, so the wait ignores the still-set stop request; honoring it
-  // would return empty before the shutdown reactions run.
+  // would return empty before the shutdown reactions run. A wait that
+  // reaches the bound also makes the queue reject physical events. That
+  // changes nothing: by then the queue already rejects them, or the program
+  // has none.
   auto wait_for_shutdown_events(const logical_time::Tag& shutdown_bound)
       -> std::map<logical_time::Tag, std::vector<Event>>::node_type {
     return next_event(shutdown_bound, false);
@@ -98,10 +102,14 @@ public:
   // while `trigger_physical_event` runs on external threads. The scheduler
   // calls these methods to copy each window transition into fields guarded
   // by `mutex_`, so the status check and the event insertion happen under
-  // one lock.
-  void mark_started(const logical_time::Tag& shutdown_bound) {
+  // one lock. The end of the event loop is the exception: next_event sets
+  // `stopped_` while it holds `mutex_` for its empty return, so no physical
+  // event is accepted between the end of the event loop and the shutdown
+  // events.
+  void mark_started(const logical_time::Tag& start_tag, const logical_time::Tag& shutdown_bound) {
     std::scoped_lock lock(mutex_);
     started_ = true;
+    current_tag_ = start_tag;
     shutdown_bound_ = shutdown_bound;
   }
   void narrow_shutdown_bound(const logical_time::Tag& shutdown_bound) {
@@ -116,7 +124,14 @@ public:
 private:
   auto next_event(const logical_time::Tag& max_tag, bool stoppable)
       -> std::map<logical_time::Tag, std::vector<Event>>::node_type;
+  // Extracts the head of the queue and makes its tag current_tag_. Every
+  // extraction goes through here, because trigger_physical_event stamps
+  // physical events after current_tag_. `lock` must hold `mutex_`, and the
+  // queue must not be empty.
+  auto extract_head(const std::unique_lock<std::mutex>& lock)
+      -> std::map<logical_time::Tag, std::vector<Event>>::node_type;
 
+  // codeql::misra_deviation_next_line(xronos-allocation-per-event)
   std::map<logical_time::Tag, std::vector<Event>> event_queue_{};
   mutable std::mutex mutex_{};
   // Ends the wait in progress in next_event, which replaces it before each
@@ -126,6 +141,9 @@ private:
   bool fast_mode_;
   std::reference_wrapper<const physical_time::PhysicalClock> clock_;
   core::TimePoint last_physical_event_timestamp_{};
+  // The tag every physical event lies after: the start tag until the first
+  // extraction, then the tag of the latest extraction. Guarded by `mutex_`.
+  logical_time::Tag current_tag_{};
   // Live-window state, guarded by `mutex_`.
   bool started_{false};
   bool stopped_{false};
@@ -142,9 +160,10 @@ public:
 
   void init(const core::ReactorModel& reactor_model, const RuntimeModel& runtime_model);
 
-  auto get_present_value(std::uint64_t element_uid) const -> const PresentValue& {
+  auto get_present_value(std::uint64_t element_uid) const& -> const PresentValue& {
     return present_values_[element_uid];
   }
+  auto get_present_value(std::uint64_t element_uid) const&& -> const PresentValue& = delete;
 
   void schedule_event(std::uint64_t element_uid, abi::AnyValue&& value, core::Duration delay);
   void schedule_event(std::uint64_t element_uid, abi::AnyValue&& value, const logical_time::Tag& tag);
@@ -159,27 +178,35 @@ public:
   // Requests a prompt stop from any thread while execute() blocks: the
   // scheduler abandons all remaining events, runs the shutdown reactions one
   // microstep after the last processed tag, and execute() returns normally.
+  // A stop requested before the scheduler processes its first tag abandons
+  // the startup events too, and the shutdown reactions run at the start tag.
   void request_stop() noexcept { event_queue_.request_stop(); }
 
   void execute();
 
-  auto get_current_tag() const -> const logical_time::Tag& { return current_tag_; }
-  auto get_start_tag() const -> const logical_time::Tag& { return start_tag_; }
+  auto get_current_tag() const& -> const logical_time::Tag& { return current_tag_; }
+  auto get_current_tag() const&& -> const logical_time::Tag& = delete;
+  auto get_start_tag() const& -> const logical_time::Tag& { return start_tag_; }
+  auto get_start_tag() const&& -> const logical_time::Tag& = delete;
   [[nodiscard]] auto has_started() const noexcept -> bool { return started_.load(std::memory_order_acquire); }
 
 private:
   ExecutionProperties execution_properties_;
   EventQueue event_queue_;
   std::reference_wrapper<const physical_time::PhysicalClock> clock_;
+  // codeql::misra_deviation_next_line(xronos-allocation-per-event)
   std::deque<Reaction> triggered_reactions_{};
   logical_time::Tag start_tag_{};
   logical_time::Tag current_tag_{};
   logical_time::Tag shutdown_bound_{};
   std::atomic<bool> started_{false};
 
+  // codeql::misra_deviation_next_line(xronos-allocation-sized-by-application)
   std::unordered_map<std::uint64_t, Reaction> reactions_{};
+  // codeql::misra_deviation_next_line(xronos-allocation-per-event)
   mutable std::unordered_map<std::uint64_t, PresentValue> present_values_{};
   // The elements that hold a present value at the current tag.
+  // codeql::misra_deviation_next_line(xronos-allocation-per-event)
   std::vector<std::uint64_t> present_elements_{};
 
   const RuntimeModel* runtime_model_{nullptr};
@@ -201,7 +228,13 @@ private:
   // the entire remaining walk: it is logged, stored for the rethrow from
   // execute, and triggers shutdown.
   auto deliver_segment(const ResolvedConnectionSegment& segment, abi::AnyValue&& value) noexcept -> bool;
-  void handle_boundary_error(std::uint64_t serialize_uid, std::uint64_t deserialize_uid, bool serializing) noexcept;
+
+  enum class BoundaryOperation : std::uint8_t { Serialization, Deserialization };
+  // Logs the failed `operation` on the crossing from `serialize_uid` to
+  // `deserialize_uid`, records `error` as the active exception unless one is
+  // already recorded, and triggers shutdown. `error` must not be null.
+  void handle_boundary_error(std::uint64_t serialize_uid, std::uint64_t deserialize_uid, BoundaryOperation operation,
+                             std::exception_ptr error) noexcept;
 
   // Extracts and processes the next tag's events. Returns false once
   // max_tag is reached or a stop request ends the wait.

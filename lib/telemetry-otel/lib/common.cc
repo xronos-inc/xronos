@@ -17,6 +17,8 @@
 
 namespace xronos::telemetry::otel {
 
+namespace {
+
 struct ElementType {
   static constexpr std::string_view INPUT_PORT{"input port"};
   static constexpr std::string_view METRIC{"metric"};
@@ -43,12 +45,16 @@ struct ElementType {
   auto operator()([[maybe_unused]] const core::StartupTag& tag) -> std::string_view { return STARTUP; }
 };
 
+} // namespace
+
 auto get_merged_attributes(const AttributeManager& attribute_manager, const core::ElementRegistry& element_registry,
                            std::uint64_t uid) -> OtelAttributeMap {
+  // codeql::misra_deviation_begin(xronos-allocation-per-event)
   return attribute_manager.get_attributes_converted<OtelAttributeMap, OtelAttributeValue>(
       uid, element_registry, [](const AttributeValue& value) {
         return std::visit([&](const auto& arg) { return OtelAttributeValue{arg}; }, value);
       });
+  // codeql::misra_deviation_end(xronos-allocation-per-event)
 }
 
 auto get_low_cardinality_attributes(const AttributeManager& attribute_manager,
@@ -57,6 +63,7 @@ auto get_low_cardinality_attributes(const AttributeManager& attribute_manager,
   auto attributes = get_merged_attributes(attribute_manager, element_registry, element.uid);
 
   // add additional common xronos low cardinality attributes
+  // codeql::misra_deviation_begin(xronos-allocation-per-event)
   attributes["xronos.fqn"] = element.fqn;
   attributes["xronos.name"] = element.name;
   std::string_view fqn_view{element.fqn};
@@ -66,21 +73,26 @@ auto get_low_cardinality_attributes(const AttributeManager& attribute_manager,
   attributes["xronos.element_type"] = std::visit(ElementType{}, element.type);
 
   return attributes;
+  // codeql::misra_deviation_end(xronos-allocation-per-event)
 }
 
 auto get_attribute_names(const OtelAttributeMap& attributes) -> AttributeNameList {
+  // codeql::misra_deviation_begin(xronos-allocation-per-event)
   AttributeNameList names{attributes.size()};
   std::ranges::transform(attributes, names.begin(), [](auto& entry) { return std::string_view(entry.first); });
 
   return names;
+  // codeql::misra_deviation_end(xronos-allocation-per-event)
 }
 
 void set_common_high_cardinality_attributes(const runtime::TimeAccess& time_access, OtelAttributeMap& attributes) {
   auto logical_time = time_access.get_timestamp();
   auto lag = std::chrono::system_clock::now() - logical_time;
+  // codeql::misra_deviation_begin(xronos-allocation-per-event)
   attributes["xronos.timestamp"] = logical_time.time_since_epoch().count();
   attributes["xronos.microstep"] = time_access.get_microstep();
   attributes["xronos.lag"] = lag.count();
+  // codeql::misra_deviation_end(xronos-allocation-per-event)
 }
 
 } // namespace xronos::telemetry::otel

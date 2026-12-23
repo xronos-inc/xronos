@@ -4,8 +4,8 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "xronos"
-version = "0.15.0"
-description = "Reactors for Python"
+version = "0.16.0"
+description = "Xronos: build deterministic robotics applications from modular reactive components called reactors"
 authors = [
   { name = "Christian Menard", email = "christian@xronos.com" },
   { name = "Peter Donovan", email = "peter@xronos.com" },
@@ -43,13 +43,15 @@ dependencies = [
 
 [project.optional-dependencies]
 dashboard = [
-  'xronos-dashboard==0.15.0',
+  'xronos-dashboard==0.16.0',
 ]
 
 [project.urls]
 Homepage = "https://xronos.com"
+Documentation = "https://docs.xronos.com"
 Repository = "https://github.com/xronos-inc/xronos"
-Documentation = "https://xronos-inc.github.io/xronos/index.html"
+Issues = "https://github.com/xronos-inc/xronos/issues"
+Changelog = "https://github.com/xronos-inc/xronos/releases"
 
 [tool.pytest.ini_options]
 log_cli = true

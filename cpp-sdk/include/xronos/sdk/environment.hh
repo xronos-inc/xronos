@@ -6,6 +6,7 @@
 #ifndef XRONOS_SDK_ENVIRONMENT_HH
 #define XRONOS_SDK_ENVIRONMENT_HH
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <source_location>
@@ -13,6 +14,7 @@
 #include <string_view>
 
 #include "xronos/abi/exceptions.hh"
+#include "xronos/abi/version.hh"
 #include "xronos/sdk/context.hh"
 #include "xronos/sdk/detail/connect.hh"
 #include "xronos/sdk/detail/context_access.hh"
@@ -31,11 +33,15 @@ namespace xronos::sdk {
 using ValidationError = abi::ValidationError;
 
 /**
- * Exception thrown by Environment::execute(const RuntimeProvider&) when the
- * provided runtime was built from a different release than the SDK.
+ * Exception thrown when an application runs with an SDK library or a runtime
+ * that is incompatible with the SDK it was compiled against.
  *
- * The runtime may be built and linked separately from the SDK, so a program may
- * inadvertently combine a runtime and an SDK from incompatible releases.
+ * The SDK library and the runtime may be built and linked separately from the
+ * application, so a program may inadvertently combine incompatible releases.
+ * The Environment constructors throw this exception if the linked SDK library
+ * does not support the ABI version of the SDK headers the application was
+ * compiled with. Environment::execute(const RuntimeProvider&) throws it if
+ * the provided runtime was built from a different release than the SDK.
  */
 class VersionMismatchError : public std::runtime_error {
 public:
@@ -49,11 +55,6 @@ namespace detail {
 // to it -- but can only reach the ProgramContext interface through its virtuals;
 // the Environment constructor upcasts it to that interface for the inline glue.
 class DefaultProgramContext;
-
-// The factory for the SDK library's program context, compiled into the library.
-// Returns the concrete type so Environment can drive the backend directly,
-// without a downcast.
-auto create_default_program_context() -> std::shared_ptr<DefaultProgramContext>;
 
 } // namespace detail
 
@@ -73,16 +74,19 @@ public:
 
   /**
    * Destructor.
+   *
+   * It is virtual so that deleting a derived environment through a pointer
+   * to Environment destroys the whole object.
    */
-  ~Environment() = default;
+  virtual ~Environment() = default;
 
   // The Environment may not be moved or copied: the transient context objects
   // reference the program context it owns, so a move would dangle them, and
   // there is no meaningful copy of an application's single execution.
   Environment(Environment&&) = delete;
   Environment(const Environment&) = delete;
-  auto operator=(Environment&&) = delete;
-  auto operator=(const Environment&) = delete;
+  auto operator=(Environment&&) & = delete;
+  auto operator=(const Environment&) & = delete;
 
   /**
    * Execute the application.
@@ -240,10 +244,28 @@ protected:
    * @param timeout The elapsed time at which the environment requests shutdown.
    * @param render_reactor_graph Whether to export a diagram of the application to a diagram server.
    */
+  // Inline, so that the ABI version it passes is that of the headers the
+  // application was compiled with, not that of the SDK library.
+  Environment(bool fast_mode, Duration timeout, bool render_reactor_graph)
+      : Environment{fast_mode, timeout, render_reactor_graph, abi::version_major, abi::version_minor} {}
+
+  /**
+   * @internal
+   * @brief Constructor that checks the ABI version of the caller.
+   *
+   * @details Throws VersionMismatchError unless the SDK library supports the
+   * given ABI version, and creates no program context in that case.
+   * @param fast_mode See Environment(bool, Duration, bool).
+   * @param timeout See Environment(bool, Duration, bool).
+   * @param render_reactor_graph See Environment(bool, Duration, bool).
+   * @param abi_version_major The ABI major version the caller was compiled against.
+   * @param abi_version_minor The ABI minor version the caller was compiled against.
+   */
   // Defined in the SDK library, where DefaultProgramContext is complete: it
-  // obtains the concrete context from the factory and upcasts it to seed
-  // program_context_ (an ordinary, compiler-checked base conversion).
-  Environment(bool fast_mode, Duration timeout, bool render_reactor_graph);
+  // obtains the concrete context and upcasts it to seed program_context_ (an
+  // ordinary, compiler-checked base conversion).
+  Environment(bool fast_mode, Duration timeout, bool render_reactor_graph, std::uint32_t abi_version_major,
+              std::uint32_t abi_version_minor);
 
 private:
   // The program context is held twice, as the same object: default_program_context_

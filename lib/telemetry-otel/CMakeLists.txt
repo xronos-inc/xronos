@@ -8,7 +8,7 @@ target_link_libraries(
   PUBLIC xronos::xronos-telemetry xronos::xronos-runtime-interfaces
   PRIVATE xronos::xronos-util opentelemetry-cpp::api opentelemetry-cpp::proto opentelemetry-cpp::proto_grpc opentelemetry-cpp::otlp_grpc_exporter
 )
-target_compile_options(xronos-telemetry-otel PRIVATE -Wall $<$<BOOL:${XRONOS_STRICT_WARNINGS}>:-Wextra -pedantic -Werror>)
+xronos_target_warnings(xronos-telemetry-otel)
 target_sources(
   xronos-telemetry-otel
   PUBLIC FILE_SET HEADERS
@@ -24,5 +24,17 @@ target_sources(
 
 set_target_properties(xronos-telemetry-otel PROPERTIES VERSION "${PROJECT_VERSION}" SOVERSION 1)
 set_target_properties(xronos-telemetry-otel PROPERTIES VERIFY_INTERFACE_HEADER_SETS ON)
+
+file(GLOB_RECURSE TEST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/test/*.cc")
+set(TELEMETRY_OTEL_TEST_SOURCES ${TEST_SOURCES} PARENT_SCOPE)  # make the variable available in parent CMakeLists.txt
+if(XRONOS_LIB_BUILD_TESTS)
+  add_executable(xronos-telemetry-otel-tests ${TEST_SOURCES})
+  target_link_libraries(
+    xronos-telemetry-otel-tests
+    PRIVATE xronos-core xronos-telemetry xronos-telemetry-otel opentelemetry-cpp::api opentelemetry-cpp::trace
+            Catch2::Catch2WithMain
+  )
+  catch_discover_tests(xronos-telemetry-otel-tests)
+endif()
 
 add_library(xronos::xronos-telemetry-otel ALIAS xronos-telemetry-otel)

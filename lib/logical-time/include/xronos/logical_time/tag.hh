@@ -16,7 +16,7 @@ class Tag {
 public:
   Tag() = default;
   explicit Tag(const core::TimePoint timestamp)
-      : Tag{timestamp, 0} {}
+      : Tag{timestamp, 0U} {}
   Tag(const core::TimePoint timestamp, std::uint32_t microstep)
       : timestamp_{timestamp}
       , microstep_{microstep} {}
@@ -24,10 +24,7 @@ public:
   [[nodiscard]] auto timestamp() const noexcept { return timestamp_; }
   [[nodiscard]] auto microstep() const noexcept { return microstep_; }
 
-  [[nodiscard]] auto operator<=>(const Tag&) const = default;
-
-  [[nodiscard]] auto operator+(core::Duration delay) const -> Tag;
-  [[nodiscard]] auto operator-(core::Duration delay) const -> Tag;
+  [[nodiscard]] friend auto operator<=>(const Tag&, const Tag&) = default;
 
   [[nodiscard]] auto increment_microstep() const -> Tag;
   [[nodiscard]] auto decrement_microstep() const -> Tag;
@@ -40,6 +37,9 @@ private:
   core::TimePoint timestamp_{};
   std::uint32_t microstep_{0};
 };
+
+[[nodiscard]] auto operator+(const Tag& tag, core::Duration delay) -> Tag;
+[[nodiscard]] auto operator-(const Tag& tag, core::Duration delay) -> Tag;
 
 auto operator<<(std::ostream& ostream, const Tag& tag) -> std::ostream&;
 

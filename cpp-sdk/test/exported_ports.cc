@@ -57,8 +57,8 @@ struct ConfiguredSerializer {
 
   std::unique_ptr<std::uint64_t> bias;
 
-  explicit ConfiguredSerializer(std::uint64_t bias_value)
-      : bias{std::make_unique<std::uint64_t>(bias_value)} {}
+  explicit ConfiguredSerializer(std::uint64_t bias_arg)
+      : bias{std::make_unique<std::uint64_t>(bias_arg)} {}
 
   [[nodiscard]] auto serialize(const std::uint64_t& value) const -> std::vector<std::byte> {
     return CountSerializer<std::uint64_t>::serialize(value + *bias);

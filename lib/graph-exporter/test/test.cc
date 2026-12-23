@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include <string>
 #include <variant>
+#include <vector>
 
 #include "catch2/catch_test_macros.hpp"
 #include "google/protobuf/empty.pb.h"
@@ -26,6 +27,7 @@
 #include "xronos/core/reactor_model.hh"
 #include "xronos/graph_exporter/exporter.hh"
 #include "xronos/messages/reactor_graph.pb.h"
+#include "xronos/messages/source_info.pb.h"
 #include "xronos/services/diagram_generator.grpc.pb.h"
 #include "xronos/services/diagram_generator.pb.h"
 #include "xronos/source_location/source_location.hh"
@@ -598,6 +600,25 @@ TEST_CASE("Serialized graph bytes decode to the message the exporter builds", "[
   REQUIRE(decoded.ParseFromString(bytes));
   REQUIRE(decoded.SerializeAsString() == expected.SerializeAsString());
   REQUIRE(decoded.graph().elements_size() == 2);
+}
+
+TEST_CASE("Source information names each level of an element's FQN", "[exporter]") {
+  core::ReactorModel model{};
+  telemetry::AttributeManager attribute_manager{};
+  source_location::SourceLocationRegistry source_location_registry{};
+
+  const core::Element& outer =
+      model.element_registry.add_new_element("outer", core::ReactorTag{}, std::nullopt).value();
+  const core::Element& inner = model.element_registry.add_new_element("inner", core::ReactorTag{}, outer.uid).value();
+  const core::Element& port = model.element_registry.add_new_element("port", core::InputPortTag{}, inner.uid).value();
+  source_location_registry.add_source_location(port.uid, source_location::SourceLocation{});
+
+  const auto gwm =
+      graph_exporter::detail::build_graph_with_metadata(model, attribute_manager, source_location_registry);
+
+  REQUIRE(gwm.source_info().infos_size() == 1);
+  const auto& fqn = gwm.source_info().infos(0).fqn();
+  REQUIRE(std::vector<std::string>{fqn.begin(), fqn.end()} == std::vector<std::string>{"outer", "inner", "port"});
 }
 
 TEST_CASE("Check exporter grpc call", "[exporter]") {

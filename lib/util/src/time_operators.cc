@@ -4,39 +4,37 @@
 #include "xronos/util/time_operators.hh"
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <ctime>
 #include <iomanip>
-#include <iostream>
-#include <mutex>
+#include <ostream>
 
-namespace xronos::util {
-
-inline constexpr std::size_t NANOSECOND_DIGITS{9};
-constexpr std::size_t NANOSECONDS_PER_SECOND{1'000'000'000UL};
-
-inline namespace operators {
+namespace xronos::util::inline operators {
 
 auto operator<<(std::ostream& os, std::chrono::time_point<std::chrono::system_clock, std::chrono::nanoseconds> tp)
     -> std::ostream& {
-  // print time down to the second
-  std::time_t time =
-      std::chrono::system_clock::to_time_t(std::chrono::time_point_cast<std::chrono::system_clock::duration>(tp));
-  {
-    static std::mutex mutex{};
-    std::scoped_lock lock{mutex};
-    // std::localtime may not be thread safe and we protect it with the lock above
-    std::tm local_time = *std::localtime(&time);
-    os << std::put_time(&local_time, "%Y-%m-%d %H:%M:%S");
+  constexpr std::size_t nanosecond_digits{9};
+
+  const auto since_epoch = tp.time_since_epoch();
+  // duration_cast truncates toward zero. The adjustment floors the seconds and keeps the sub-second part non-negative.
+  // Subtracting floored seconds instead would overflow for the earliest time point, whose floored seconds exceed the
+  // range of nanoseconds.
+  auto seconds_since_epoch = std::chrono::duration_cast<std::chrono::seconds>(since_epoch);
+  auto subsecond = since_epoch - seconds_since_epoch;
+  if (subsecond.count() < 0) {
+    subsecond += std::chrono::seconds{1};
+    seconds_since_epoch -= std::chrono::seconds{1};
   }
 
-  // also print nanoseconds
-  std::uint64_t nanoseconds = tp.time_since_epoch().count() % NANOSECONDS_PER_SECOND;
-  os << '.' << std::setw(NANOSECOND_DIGITS) << std::setfill('0') << nanoseconds;
+  const auto time = static_cast<std::time_t>(seconds_since_epoch.count());
+  std::tm local_time{};
+  if (localtime_r(&time, &local_time) == nullptr) {
+    return os << since_epoch;
+  }
+  // The sub-second part is non-negative, so the conversion to an unsigned type preserves its value.
+  return os << std::put_time(&local_time, "%Y-%m-%d %H:%M:%S") << '.' << std::setw(static_cast<int>(nanosecond_digits))
+            << std::setfill('0') << static_cast<std::uint64_t>(subsecond.count()) << std::put_time(&local_time, " %z");
+}
 
-  return os;
-};
-
-} // namespace operators
-
-} // namespace xronos::util
+} // namespace xronos::util::inline operators

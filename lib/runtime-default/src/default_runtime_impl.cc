@@ -7,9 +7,11 @@
 #include <cstdint>
 #include <memory>
 #include <ranges>
+#include <string>
 #include <variant>
 
 #include "xronos/core/element.hh"
+#include "xronos/core/element_registry.hh"
 #include "xronos/core/reactor_model.hh"
 #include "xronos/runtime/default/detail/runtime_model.hh"
 #include "xronos/runtime/interfaces.hh"
@@ -18,10 +20,26 @@
 
 namespace xronos::runtime::default_::detail {
 
+namespace {
+
+// Returns the text that names `uid` after the noun "element" or "reaction" in
+// a log message: the FQN if the registry contains `uid`, and the raw uid
+// otherwise, since `ElementRegistry::get` throws for an unknown uid.
+auto element_label(const core::ElementRegistry& registry, std::uint64_t uid) -> std::string {
+  if (registry.contains(uid)) {
+    // codeql::misra_deviation_next_line(xronos-allocation-per-event)
+    return registry.get(uid).fqn;
+  }
+  return "with unknown uid " + std::to_string(uid);
+}
+
+} // namespace
+
 void DefaultRuntimeImpl::initialize(const core::ReactorModel& model) {
   util::assert_(reactor_model_ == nullptr);
   util::assert_(runtime_model_ == nullptr);
   reactor_model_ = &model;
+  // codeql::misra_deviation_next_line(xronos-allocation-sized-by-application)
   runtime_model_ = std::make_unique<RuntimeModel>();
   runtime_model_->init(model);
 
@@ -36,14 +54,13 @@ void DefaultRuntimeImpl::initialize(const core::ReactorModel& model) {
   }
 }
 
-auto DefaultRuntimeImpl::get_trigger(std::uint64_t reaction_uid, std::uint64_t trigger_uid) const noexcept
+auto DefaultRuntimeImpl::get_trigger(std::uint64_t reaction_uid, std::uint64_t trigger_uid) const& noexcept
     -> const GettableTrigger* {
-  if (auto it = runtime_model_->triggers.find(trigger_uid);
-      it == runtime_model_->triggers.end() ||
-      std::ranges::find(it->second.triggered_reaction_uids, reaction_uid) == it->second.triggered_reaction_uids.end()) {
-    util::log::error() << "Requested read access to element " << reactor_model_->element_registry.get(trigger_uid).fqn
+  if (!is_valid_trigger(reaction_uid, trigger_uid)) {
+    util::log::error() << "Requested read access to element "
+                       << element_label(reactor_model_->element_registry, trigger_uid)
                        << " which is not a registered trigger of reaction "
-                       << reactor_model_->element_registry.get(reaction_uid).fqn;
+                       << element_label(reactor_model_->element_registry, reaction_uid);
     return nullptr;
   }
 
@@ -57,12 +74,13 @@ auto DefaultRuntimeImpl::get_trigger(std::uint64_t reaction_uid, std::uint64_t t
   return &it->second;
 }
 
-auto DefaultRuntimeImpl::get_settable_effect(std::uint64_t reaction_uid, std::uint64_t effect_uid) noexcept
+auto DefaultRuntimeImpl::get_settable_effect(std::uint64_t reaction_uid, std::uint64_t effect_uid) & noexcept
     -> SettableEffect* {
   if (!is_valid_effect(reaction_uid, effect_uid)) {
-    util::log::error() << "Requested write access to element " << reactor_model_->element_registry.get(effect_uid).fqn
+    util::log::error() << "Requested write access to element "
+                       << element_label(reactor_model_->element_registry, effect_uid)
                        << " which is not a registered effect of reaction "
-                       << reactor_model_->element_registry.get(reaction_uid).fqn;
+                       << element_label(reactor_model_->element_registry, reaction_uid);
     return nullptr;
   }
 
@@ -84,12 +102,13 @@ auto DefaultRuntimeImpl::get_settable_effect(std::uint64_t reaction_uid, std::ui
   return &it->second;
 }
 
-auto DefaultRuntimeImpl::get_schedulable_effect(std::uint64_t reaction_uid, std::uint64_t effect_uid) noexcept
+auto DefaultRuntimeImpl::get_schedulable_effect(std::uint64_t reaction_uid, std::uint64_t effect_uid) & noexcept
     -> SchedulableEffect* {
   if (!is_valid_effect(reaction_uid, effect_uid)) {
-    util::log::error() << "Requested write access to element " << reactor_model_->element_registry.get(effect_uid).fqn
+    util::log::error() << "Requested write access to element "
+                       << element_label(reactor_model_->element_registry, effect_uid)
                        << " which is not a registered effect of reaction "
-                       << reactor_model_->element_registry.get(reaction_uid).fqn;
+                       << element_label(reactor_model_->element_registry, reaction_uid);
     return nullptr;
   }
 
@@ -110,12 +129,13 @@ auto DefaultRuntimeImpl::get_schedulable_effect(std::uint64_t reaction_uid, std:
   return &it->second;
 }
 
-auto DefaultRuntimeImpl::get_shutdown_effect(std::uint64_t reaction_uid, std::uint64_t effect_uid) noexcept
+auto DefaultRuntimeImpl::get_shutdown_effect(std::uint64_t reaction_uid, std::uint64_t effect_uid) & noexcept
     -> ShutdownEffect* {
   if (!is_valid_effect(reaction_uid, effect_uid)) {
-    util::log::error() << "Requested write access to element " << reactor_model_->element_registry.get(effect_uid).fqn
+    util::log::error() << "Requested write access to element "
+                       << element_label(reactor_model_->element_registry, effect_uid)
                        << " which is not a registered effect of reaction "
-                       << reactor_model_->element_registry.get(reaction_uid).fqn;
+                       << element_label(reactor_model_->element_registry, reaction_uid);
     return nullptr;
   }
 
@@ -129,7 +149,7 @@ auto DefaultRuntimeImpl::get_shutdown_effect(std::uint64_t reaction_uid, std::ui
   return &shutdown_effect_;
 }
 
-auto DefaultRuntimeImpl::get_physical_event(std::uint64_t physical_event_uid) noexcept -> PhysicalEvent* {
+auto DefaultRuntimeImpl::get_physical_event(std::uint64_t physical_event_uid) & noexcept -> PhysicalEvent* {
   // The map holds every physical event since initialize and is never mutated
   // afterwards, which makes concurrent lookups from external threads safe.
   auto it = physical_events_.find(physical_event_uid);
@@ -138,23 +158,19 @@ auto DefaultRuntimeImpl::get_physical_event(std::uint64_t physical_event_uid) no
   }
 
   // Population is exhaustive, so a miss means the uid names no physical
-  // event. Callers may pass arbitrary uids, so resolve the FQN only for
-  // registered ones; `get` has no miss path.
-  if (reactor_model_->element_registry.contains(physical_event_uid)) {
-    util::log::error() << "Requested write access to element "
-                       << reactor_model_->element_registry.get(physical_event_uid).fqn
-                       << " which is not a physical event.";
-  } else {
-    util::log::error() << "Requested write access to unknown element uid " << physical_event_uid << ".";
-  }
+  // event.
+  util::log::error() << "Requested write access to element "
+                     << element_label(reactor_model_->element_registry, physical_event_uid)
+                     << " which is not a physical event.";
   return nullptr;
 }
 
 auto DefaultRuntimeImpl::is_valid_trigger(std::uint64_t reaction_uid, std::uint64_t trigger_uid) const noexcept
     -> bool {
   auto it = runtime_model_->triggers.find(trigger_uid);
-  return it != runtime_model_->triggers.end() && std::ranges::find(it->second.triggered_reaction_uids, reaction_uid) !=
-                                                     it->second.triggered_reaction_uids.end();
+  return (it != runtime_model_->triggers.end()) &&
+         (std::ranges::find(it->second.triggered_reaction_uids, reaction_uid) !=
+          it->second.triggered_reaction_uids.end());
 }
 
 auto DefaultRuntimeImpl::is_valid_effect(std::uint64_t reaction_uid, std::uint64_t effect_uid) const noexcept -> bool {

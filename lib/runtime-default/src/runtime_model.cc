@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include <cstdint>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <variant>
@@ -52,13 +53,16 @@ auto resolve_segment(const core::ReactorModel& model,
     }
   }
   for (const auto& serialization : segment.serializations) {
+    // codeql::misra_deviation_begin(xronos-allocation-sized-by-application)
     ResolvedConnectionSerialization resolved_serialization{
         .serializer = resolve_serializer(model, serialization.serialize_uid),
         .serialize_uid = serialization.serialize_uid,
         .deserializations = {},
     };
+    // codeql::misra_deviation_end(xronos-allocation-sized-by-application)
     for (const auto& deserialization : serialization.deserializations) {
       auto* deserializer = resolve_serializer(model, deserialization.deserialize_uid);
+      // codeql::misra_deviation_next_line(xronos-recursion-bounded-by-application-structure)
       auto resolved_nested_segment = resolve_segment(model, triggers, deserialization.segment);
       if (!is_empty(resolved_nested_segment)) {
         resolved_serialization.deserializations.push_back(ResolvedConnectionDeserialization{
@@ -97,7 +101,7 @@ void RuntimeModel::init(const core::ReactorModel& model) {
   for (const auto& tree : model.connection_graph.compute_connection_trees()) {
     auto resolved = resolve_segment(model, triggers, tree.root);
     if (!is_empty(resolved)) {
-      connection_trees.emplace(tree.origin_uid, std::move(resolved));
+      std::ignore = connection_trees.emplace(tree.origin_uid, std::move(resolved));
     }
   }
 

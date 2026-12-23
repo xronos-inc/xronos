@@ -46,6 +46,8 @@ using InvalidNameError = abi::InvalidNameError;
  * An element is a named part of an application that the runtime tracks: a
  * port, a timer, a physical event, startup, shutdown, a reaction, a metric, or
  * a reactor. Its container is a reactor or the environment.
+ *
+ * Elements cannot be copied or moved.
  */
 class Element {
 public:
@@ -54,7 +56,8 @@ public:
    *
    * @returns The element's name.
    */
-  [[nodiscard]] auto name() const noexcept -> const std::string& { return name_; }
+  [[nodiscard]] auto name() const& noexcept -> const std::string& { return name_; }
+  [[nodiscard]] auto name() const&& -> const std::string& = delete;
 
   /**
    * Get the element's fully qualified name.
@@ -66,7 +69,8 @@ public:
    *
    * @returns The element's fully qualified name.
    */
-  [[nodiscard]] auto fqn() const noexcept -> const std::string& { return fqn_; }
+  [[nodiscard]] auto fqn() const& noexcept -> const std::string& { return fqn_; }
+  [[nodiscard]] auto fqn() const&& -> const std::string& = delete;
 
   /**
    * Get the element's unique ID.
@@ -87,10 +91,12 @@ public:
    * @param key The name of the attribute to add.
    * @param value The value of the attribute to add.
    * @returns `true` if the attribute was successfully added.
+   * @throws ValidationError If called once execution has started.
    * @see add_attributes()
    */
-  auto add_attribute(std::string_view key, const AttributeValue& value) noexcept -> bool {
+  auto add_attribute(std::string_view key, const AttributeValue& value) -> bool {
     auto& backend = program_context_->backend();
+    // codeql::misra_deviation_next_line(xronos-allocation-sized-by-application)
     const std::string key_string{key};
     return std::visit(
         [&](const auto& alternative) -> bool { return backend.add_attribute(uid_, key_string, alternative); }, value);
@@ -108,6 +114,7 @@ public:
    * @tparam R Type of the range.
    * @param range Range of key-value-pairs to be added as attributes.
    * @returns `true` only if all attributes were successfully added.
+   * @throws ValidationError If called once execution has started.
    * @see add_attribute()
    */
   template <std::ranges::input_range R>
@@ -115,10 +122,12 @@ public:
       { pair.first } -> std::convertible_to<std::string_view>;
       { pair.second } -> std::convertible_to<AttributeValue>;
     }
-  auto add_attributes(const R& range) noexcept -> bool {
+  auto add_attributes(const R& range) -> bool {
     bool success{true};
-    for (const auto& [key, value] : range) {
-      success &= add_attribute(key, value);
+    for (const auto& attribute : range) {
+      if (!add_attribute(attribute.first, attribute.second)) {
+        success = false;
+      }
     }
     return success;
   }
@@ -136,17 +145,22 @@ public:
   /** Virtual destructor. */
   virtual ~Element() = default;
 
-  /** Move constructor. */
-  Element(Element&&) = default;
+  // The backend registers each element once under its uid, and reactions and
+  // reactors register callbacks that refer to the object itself. A copy or a
+  // move would leave two objects claiming one registration, and the callbacks
+  // pointing at the moved-from object.
+  /** @internal */
+  Element(Element&&) = delete;
   /** @internal */
   Element(const Element&) = delete;
-  /** Move assignment operator. */
-  auto operator=(Element&&) -> Element& = default;
   /** @internal */
-  auto operator=(const Element&) -> Element& = delete;
+  auto operator=(Element&&) & -> Element& = delete;
+  /** @internal */
+  auto operator=(const Element&) & -> Element& = delete;
 
 protected:
   /** @internal */
+  // codeql::misra_deviation_begin(xronos-allocation-sized-by-application)
   Element(std::uint64_t uid, std::string_view name, const Context& context)
       : uid_{uid}
       , name_{name}
@@ -155,9 +169,11 @@ protected:
     fqn_ = backend.element_fqn(uid);
     backend.register_source_location(uid, detail::ContextAccess::get_source_location(context).to_abi());
   }
+  // codeql::misra_deviation_end(xronos-allocation-sized-by-application)
 
   /** @internal */
-  [[nodiscard]] auto program_context() const noexcept -> const auto& { return program_context_; }
+  [[nodiscard]] auto program_context() const& noexcept -> const auto& { return program_context_; }
+  [[nodiscard]] auto program_context() const&& -> const auto& = delete;
 
 private:
   std::uint64_t uid_;

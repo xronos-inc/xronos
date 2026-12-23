@@ -6,8 +6,6 @@
 
 #include <cstdint>
 #include <memory>
-#include <string>
-#include <string_view>
 
 #include "xronos/abi/backend.hh"
 #include "xronos/abi/exceptions.hh"
@@ -18,47 +16,73 @@
 
 namespace xronos::runtime {
 
-struct ValidationError : public abi::ValidationError {
-  explicit ValidationError(std::string_view msg)
-      : abi::ValidationError{std::string{msg}} {}
-};
+using abi::ValidationError;
 
-// The hot-path interfaces a runtime hands out are the ABI's hot-path
-// interfaces (see xronos/abi/backend.hh): deriving without adding members
-// lets a `ProgramHandle`'s pointers upcast to the ABI types with no extra
-// dispatch. A runtime implements each interface on a per-role adapter member
-// embedded in the runtime element it belongs to, so a handed-out pointer
-// costs no allocation per call and stays address-stable for the run. The
-// runtime-facing names remain so runtimes and forward declarations (e.g.
-// xronos/sdk/fwd.hh) are unaffected.
+// Every hot-path interface below except `PhysicalEvent` derives from its ABI
+// equivalent (see xronos/abi/backend.hh), so a `ProgramHandle`'s pointers
+// upcast to the ABI types with no extra dispatch. The ABI has no physical
+// event interface, because consumers deliver physical events through
+// `abi::RuntimeBackend::trigger_physical_event`. A runtime implements each
+// interface on a per-role adapter member embedded in the runtime element it
+// belongs to, so a handed-out pointer costs no allocation per call and stays
+// address-stable for the run.
 
 struct GettableTrigger : abi::GettableTrigger {
+  GettableTrigger(const GettableTrigger&) = delete;
+  GettableTrigger(GettableTrigger&&) = delete;
+  auto operator=(const GettableTrigger&) & -> GettableTrigger& = delete;
+  auto operator=(GettableTrigger&&) & -> GettableTrigger& = delete;
+
 protected:
+  GettableTrigger() = default;
   ~GettableTrigger() = default;
 };
 
 struct SettableEffect : abi::SettableEffect {
+  SettableEffect(const SettableEffect&) = delete;
+  SettableEffect(SettableEffect&&) = delete;
+  auto operator=(const SettableEffect&) & -> SettableEffect& = delete;
+  auto operator=(SettableEffect&&) & -> SettableEffect& = delete;
+
 protected:
+  SettableEffect() = default;
   ~SettableEffect() = default;
 };
 
 struct SchedulableEffect : abi::SchedulableEffect {
+  SchedulableEffect(const SchedulableEffect&) = delete;
+  SchedulableEffect(SchedulableEffect&&) = delete;
+  auto operator=(const SchedulableEffect&) & -> SchedulableEffect& = delete;
+  auto operator=(SchedulableEffect&&) & -> SchedulableEffect& = delete;
+
 protected:
+  SchedulableEffect() = default;
   ~SchedulableEffect() = default;
 };
 
 struct ShutdownEffect : abi::ShutdownEffect {
+  ShutdownEffect(const ShutdownEffect&) = delete;
+  ShutdownEffect(ShutdownEffect&&) = delete;
+  auto operator=(const ShutdownEffect&) & -> ShutdownEffect& = delete;
+  auto operator=(ShutdownEffect&&) & -> ShutdownEffect& = delete;
+
 protected:
+  ShutdownEffect() = default;
   ~ShutdownEffect() = default;
 };
 
-// The ABI base keeps its ABI 1.0 name.
-struct PhysicalEvent : abi::ExternalTrigger {
+struct PhysicalEvent {
   // Delivers the event if the program is live. When the program has stopped
   // or has not started yet, the event is dropped and the status reports why.
   [[nodiscard]] virtual auto try_trigger(abi::AnyValue&& value) noexcept -> abi::TriggerStatus = 0;
 
+  PhysicalEvent(const PhysicalEvent&) = delete;
+  PhysicalEvent(PhysicalEvent&&) = delete;
+  auto operator=(const PhysicalEvent&) & -> PhysicalEvent& = delete;
+  auto operator=(PhysicalEvent&&) & -> PhysicalEvent& = delete;
+
 protected:
+  PhysicalEvent() = default;
   ~PhysicalEvent() = default;
 };
 
@@ -69,28 +93,34 @@ protected:
 struct TimeAccess : abi::TimeAccess {
   [[nodiscard]] virtual auto get_microstep() const noexcept -> std::uint32_t = 0;
 
+  TimeAccess(const TimeAccess&) = delete;
+  TimeAccess(TimeAccess&&) = delete;
+  auto operator=(const TimeAccess&) & -> TimeAccess& = delete;
+  auto operator=(TimeAccess&&) & -> TimeAccess& = delete;
+
 protected:
+  TimeAccess() = default;
   ~TimeAccess() = default;
 };
 
 struct ProgramHandle {
-  [[nodiscard]] virtual auto get_trigger(std::uint64_t reaction_uid, std::uint64_t trigger_uid) const noexcept
+  [[nodiscard]] virtual auto get_trigger(std::uint64_t reaction_uid, std::uint64_t trigger_uid) const& noexcept
       -> const GettableTrigger* = 0;
-  [[nodiscard]] virtual auto get_settable_effect(std::uint64_t reaction_uid, std::uint64_t effect_uid) noexcept
+  [[nodiscard]] virtual auto get_settable_effect(std::uint64_t reaction_uid, std::uint64_t effect_uid) & noexcept
       -> SettableEffect* = 0;
-  [[nodiscard]] virtual auto get_schedulable_effect(std::uint64_t reaction_uid, std::uint64_t effect_uid) noexcept
+  [[nodiscard]] virtual auto get_schedulable_effect(std::uint64_t reaction_uid, std::uint64_t effect_uid) & noexcept
       -> SchedulableEffect* = 0;
-  [[nodiscard]] virtual auto get_shutdown_effect(std::uint64_t reaction_uid, std::uint64_t effect_uid) noexcept
+  [[nodiscard]] virtual auto get_shutdown_effect(std::uint64_t reaction_uid, std::uint64_t effect_uid) & noexcept
       -> ShutdownEffect* = 0;
   // Null until the run has started, since the start tag does not exist
   // before execute() determines it. The other lookups resolve as soon as
   // the program is initialized. Callable from any thread. A non-null result
   // synchronizes with the start of the run, so the caller sees the start
   // tag the run set.
-  [[nodiscard]] virtual auto get_time_access(std::uint64_t reactor_uid) const noexcept -> const TimeAccess* = 0;
+  [[nodiscard]] virtual auto get_time_access(std::uint64_t reactor_uid) const& noexcept -> const TimeAccess* = 0;
   // Arbitrary external threads may call this concurrently, so implementations
   // must tolerate concurrent lookups.
-  [[nodiscard]] virtual auto get_physical_event(std::uint64_t physical_event_uid) noexcept -> PhysicalEvent* = 0;
+  [[nodiscard]] virtual auto get_physical_event(std::uint64_t physical_event_uid) & noexcept -> PhysicalEvent* = 0;
 
   virtual void execute() = 0;
 
@@ -99,7 +129,12 @@ struct ProgramHandle {
   // Safe before and after execute(); a late call is a no-op.
   virtual void request_stop() noexcept = 0;
 
+  ProgramHandle() = default;
   virtual ~ProgramHandle() = default;
+  ProgramHandle(const ProgramHandle&) = delete;
+  ProgramHandle(ProgramHandle&&) = delete;
+  auto operator=(const ProgramHandle&) & -> ProgramHandle& = delete;
+  auto operator=(ProgramHandle&&) & -> ProgramHandle& = delete;
 };
 
 struct ExecutionProperties {
@@ -108,10 +143,17 @@ struct ExecutionProperties {
 };
 
 struct Runtime {
+  // The model must have passed validator::run_all_checks unchanged. A
+  // runtime may throw std::logic_error on a model that has not.
   [[nodiscard]] virtual auto initialize_reactor_program(const core::ReactorModel& model,
                                                         const ExecutionProperties& properties)
       -> std::unique_ptr<ProgramHandle> = 0;
+  Runtime() = default;
   virtual ~Runtime() = default;
+  Runtime(const Runtime&) = delete;
+  Runtime(Runtime&&) = delete;
+  auto operator=(const Runtime&) & -> Runtime& = delete;
+  auto operator=(Runtime&&) & -> Runtime& = delete;
 };
 
 } // namespace xronos::runtime

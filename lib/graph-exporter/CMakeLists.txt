@@ -18,7 +18,7 @@ target_sources(
   BASE_DIRS $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:include>
   FILES ${HEADERS}
 )
-target_compile_options(xronos-graph-exporter PRIVATE -Wall $<$<BOOL:${XRONOS_STRICT_WARNINGS}>:-Wextra -pedantic -Werror>)
+xronos_target_warnings(xronos-graph-exporter)
 set_target_properties(xronos-graph-exporter PROPERTIES VERSION "${PROJECT_VERSION}" SOVERSION 1)
 set_target_properties(xronos-graph-exporter PROPERTIES VERIFY_INTERFACE_HEADER_SETS ON)
 

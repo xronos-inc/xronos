@@ -26,6 +26,7 @@ void set_timer_offset(PeriodicTimer& timer, Duration offset);
 inline auto register_periodic_timer(std::string_view name, const ReactorContext& context, Duration offset,
                                     Duration period) -> std::uint64_t {
   return register_with_location(context, [&]() -> std::uint64_t {
+    // codeql::misra_deviation_next_line(xronos-allocation-sized-by-application)
     return get_backend(context).register_periodic_timer(std::string{name}, ContextAccess::get_parent_uid(context),
                                                         offset, period);
   });
@@ -59,7 +60,8 @@ public:
    *
    * @return The timer's period.
    */
-  [[nodiscard]] auto period() const noexcept -> const Duration& { return period_; }
+  [[nodiscard]] auto period() const& noexcept -> const Duration& { return period_; }
+  [[nodiscard]] auto period() const&& -> const Duration& = delete;
   /**
    * Get the timer's offset.
    *
@@ -68,7 +70,8 @@ public:
    *
    * @return The timer's offset.
    */
-  [[nodiscard]] auto offset() const noexcept -> const Duration& { return offset_; }
+  [[nodiscard]] auto offset() const& noexcept -> const Duration& { return offset_; }
+  [[nodiscard]] auto offset() const&& -> const Duration& = delete;
 
 private:
   Duration period_;

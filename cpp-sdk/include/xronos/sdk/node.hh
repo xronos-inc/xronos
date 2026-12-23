@@ -169,33 +169,31 @@ namespace xronos::sdk::detail {
 class BorrowedProgramContext final : public ProgramContext {
 public:
   explicit BorrowedProgramContext(abi::Backend& backend) noexcept
-      : backend_{backend} {}
+      : ProgramContext{}
+      , backend_{backend} {}
 
-  [[nodiscard]] auto backend() const noexcept -> abi::Backend& final { return backend_; }
+  [[nodiscard]] auto backend() const& noexcept -> abi::Backend& final { return backend_; }
 
 private:
   std::reference_wrapper<abi::Backend> backend_;
 };
 
-// Builds NodeClass against the host's backend and returns the opaque abi::Node
-// the host owns. The backend is wrapped in a borrowing program context, typed
-// as the ProgramContext interface so it is an lvalue the context refers to (not
-// a temporary) and co-owned by the node through its Element base.
-// XRONOS_REGISTER_NODE's creator entry points are thin wrappers over these
-// overloads; the source location defaults to that registration site.
-// make_unique + .release() keeps construction exception-safe and hands the
-// caller ownership without flagging as an owning-raw-pointer-returning
-// function.
+// Builds NodeClass against the host's backend and returns the node. The
+// backend is wrapped in a borrowing program context, typed as the
+// ProgramContext interface so it is an lvalue the context refers to (not a
+// temporary) and co-owned by the node through its Element base.
 //
 // This overload builds an environment context, so the node becomes a
 // top-level reactor of the host's model.
+// codeql::misra_deviation_begin(xronos-allocation-sized-by-application)
 template <class NodeClass>
 [[nodiscard]] auto create_node(const char* name, abi::Backend* backend,
-                               std::source_location source_location = std::source_location::current()) -> abi::Node* {
+                               std::source_location source_location = std::source_location::current())
+    -> std::unique_ptr<abi::Node> {
   std::shared_ptr<ProgramContext> program_context = std::make_shared<BorrowedProgramContext>(*backend);
   const Context context{
       ContextAccess::create_environment_context(program_context, SourceLocationView::from_std(source_location))};
-  return std::make_unique<NodeClass>(std::string_view{name}, context).release();
+  return std::make_unique<NodeClass>(std::string_view{name}, context);
 }
 
 // This overload builds a reactor context for `parent` (the uid of a reactor
@@ -203,64 +201,64 @@ template <class NodeClass>
 // contained reactor of that reactor, exactly as if it were declared inside it.
 template <class NodeClass>
 [[nodiscard]] auto create_node(const char* name, abi::Backend* backend, abi::ElementUid parent,
-                               std::source_location source_location = std::source_location::current()) -> abi::Node* {
+                               std::source_location source_location = std::source_location::current())
+    -> std::unique_ptr<abi::Node> {
   std::shared_ptr<ProgramContext> program_context = std::make_shared<BorrowedProgramContext>(*backend);
   const Context context{
       ContextAccess::create_reactor_context(program_context, parent, SourceLocationView::from_std(source_location))};
-  return std::make_unique<NodeClass>(std::string_view{name}, context).release();
+  return std::make_unique<NodeClass>(std::string_view{name}, context);
 }
+// codeql::misra_deviation_end(xronos-allocation-sized-by-application)
 
 } // namespace xronos::sdk::detail
 
 /**
- * @brief Register @p NodeClass as the node that `xronos run` loads from this
+ * @brief Register @p NODE_CLASS as the node that `xronos run` loads from this
  * module.
  *
- * Invoke once at namespace scope, after defining @p NodeClass. This is what
+ * Invoke once at namespace scope, after defining @p NODE_CLASS. This is what
  * turns a compiled `.so` into a runnable Xronos module: `xronos run` finds the
  * registered node, checks that the module is compatible with the CLI, then
- * constructs it under @p default_name (or the name passed to `xronos run
+ * constructs it under @p DEFAULT_NAME (or the name passed to `xronos run
  * --name`) and runs it.
  *
- * @param NodeClass A concrete subclass of xronos::sdk::Node, constructible from
+ * @param NODE_CLASS A concrete subclass of xronos::sdk::Node, constructible from
  * a `std::string_view` name and a `const xronos::sdk::Context&` (inheriting
  * Node's constructor with `using Node::Node;` is enough when it has no other
  * members to construct).
- * @param default_name The node's default name, overridable with
+ * @param DEFAULT_NAME The node's default name, overridable with
  * `xronos run --name`.
  *
  * @see Node
  */
 // A macro is required here (rather than a function or template) so the three
 // entry points it emits are single, hand-named, extern "C" symbols that
-// `xronos run` can resolve by name via dlsym, regardless of NodeClass's own
-// (mangled) name.
-//
-// The three entry points are the module's whole side of the node/host contract:
-//   * xronos_node_descriptor advertises the ABI version the module was built
-//     against (the host's compatibility gate) plus the SDK version and default
-//     name; the host reads it before constructing anything.
-//   * xronos_create_top_level_node builds the node against the host's backend
-//     as a top-level reactor; xronos_create_node builds it as a contained reactor of the
-//     host reactor named by `parent`. Both delegate to detail::create_node
-//     (which wraps the backend in a borrowing program context the host keeps
-//     alive for the node's whole lifetime); the host picks one per placement.
+// `xronos run` can resolve by name via dlsym, regardless of NODE_CLASS's own
+// (mangled) name. xronos/abi/node.hh declares the entry points and states
+// their contract. The creator entry points return the raw pointer that
+// xronos/abi/node.hh declares, so they release the node that create_node
+// returns. The node's source location names the file and line that invoke the
+// macro.
+// codeql::misra_deviation_begin(xronos-macro-defines-c-linkage-entry-points)
+// codeql::misra_deviation_begin(xronos-entry-point-exported-from-shared-library)
 // NOLINTNEXTLINE(cppcoreguidelines-macro-usage)
-#define XRONOS_REGISTER_NODE(NodeClass, default_name)                                                                  \
+#define XRONOS_REGISTER_NODE(NODE_CLASS, DEFAULT_NAME)                                                                 \
   extern "C" __attribute__((visibility("default"))) auto xronos_node_descriptor()                                      \
       -> const ::xronos::abi::NodeDescriptor* {                                                                        \
     static constexpr ::xronos::abi::NodeDescriptor descriptor{::xronos::abi::version_major,                            \
                                                               ::xronos::abi::version_minor,                            \
-                                                              ::xronos::sdk::config::VERSION.data(), default_name};    \
+                                                              ::xronos::sdk::config::VERSION.data(), DEFAULT_NAME};    \
     return &descriptor;                                                                                                \
   }                                                                                                                    \
   extern "C" __attribute__((visibility("default"))) auto xronos_create_node(                                           \
       const char* name, ::xronos::abi::Backend* backend, ::xronos::abi::ElementUid parent) -> ::xronos::abi::Node* {   \
-    return ::xronos::sdk::detail::create_node<NodeClass>(name, backend, parent);                                       \
+    return ::xronos::sdk::detail::create_node<NODE_CLASS>(name, backend, parent).release();                            \
   }                                                                                                                    \
   extern "C" __attribute__((visibility("default"))) auto xronos_create_top_level_node(                                 \
       const char* name, ::xronos::abi::Backend* backend) -> ::xronos::abi::Node* {                                     \
-    return ::xronos::sdk::detail::create_node<NodeClass>(name, backend);                                               \
+    return ::xronos::sdk::detail::create_node<NODE_CLASS>(name, backend).release();                                    \
   }
+// codeql::misra_deviation_end(xronos-entry-point-exported-from-shared-library)
+// codeql::misra_deviation_end(xronos-macro-defines-c-linkage-entry-points)
 
 #endif // XRONOS_SDK_NODE_HH

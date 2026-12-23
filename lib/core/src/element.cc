@@ -31,6 +31,6 @@ auto element_type_as_string(const ElementType& type) -> std::string_view {
                         []([[maybe_unused]] const StartupTag&) { return "startup trigger"; },
                     },
                     type);
-};
+}
 
 } // namespace xronos::core

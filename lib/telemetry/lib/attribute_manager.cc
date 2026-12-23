@@ -10,45 +10,40 @@
 
 namespace xronos::telemetry {
 
-auto AttributeManager::try_emplace_and_get_attribute_map(std::uint64_t uid) -> AttributeMap& {
+auto AttributeManager::try_emplace_and_get_attribute_map(std::uint64_t uid) & -> AttributeMap& {
   // This retrieves the attribute map for the given element or creates an empty attribute map if it does not yet exist
+  // codeql::misra_deviation_next_line(xronos-allocation-sized-by-application)
   auto result = attribute_maps_.try_emplace(uid, AttributeMap{});
   auto iterator = result.first; // try_emplace returns a tuple, the first entry is an iterator to the element
   return iterator->second;      // the element is a tuple of key and value; return the value
 }
 
-void AttributeManager::set_attribute(std::uint64_t uid, std::string_view key, const AttributeValue& value) {
-  std::scoped_lock lock(mutex_);
+auto AttributeManager::add_attribute(std::uint64_t uid, std::string_view key, const AttributeValue& value)
+    -> AddAttributeStatus {
+  const std::scoped_lock lock{mutex_};
+  if (sealed_) {
+    return AddAttributeStatus::Sealed;
+  }
   auto& current_attributes = try_emplace_and_get_attribute_map(uid);
-  current_attributes[std::string{key}] = value;
+  // codeql::misra_deviation_next_line(xronos-allocation-sized-by-application)
+  const bool inserted = current_attributes.try_emplace(std::string{key}, value).second;
+  return inserted ? AddAttributeStatus::Added : AddAttributeStatus::KeyExists;
 }
 
-void AttributeManager::set_attributes(std::uint64_t uid, AttributeMap attributes) {
-  std::scoped_lock lock(mutex_);
-
+auto AttributeManager::add_attributes(std::uint64_t uid, AttributeMap attributes) -> AddAttributeStatus {
+  const std::scoped_lock lock{mutex_};
+  if (sealed_) {
+    return AddAttributeStatus::Sealed;
+  }
   auto& current_attributes = try_emplace_and_get_attribute_map(uid);
-  // Swap the current and the new attributes.
-  current_attributes.swap(attributes);
-  // Merge all old attributes back in. By swapping first and then merging all
-  // old entries back in, we ensure that for any keys that are contained in both
-  // maps, the value as given in the new attributes takes precedence.
+  // `merge` leaves in `attributes` the entries whose keys the element already has.
   current_attributes.merge(attributes);
-  // At this point attributes should only contain entries for keys contained in
-  // both maps. We simply discard them.
+  return attributes.empty() ? AddAttributeStatus::Added : AddAttributeStatus::KeyExists;
 }
 
-auto AttributeManager::add_attribute(std::uint64_t uid, std::string_view key, const AttributeValue& value) -> bool {
-  std::scoped_lock lock(mutex_);
-  auto& current_attributes = try_emplace_and_get_attribute_map(uid);
-  auto result = current_attributes.try_emplace(std::string{key}, value);
-  return result.second;
-}
-
-auto AttributeManager::add_attributes(std::uint64_t uid, AttributeMap attributes) -> bool {
-  std::scoped_lock lock(mutex_);
-  auto& current_attributes = try_emplace_and_get_attribute_map(uid);
-  current_attributes.merge(attributes);
-  return attributes.empty();
+void AttributeManager::seal() {
+  const std::scoped_lock lock{mutex_};
+  sealed_ = true;
 }
 
 } // namespace xronos::telemetry

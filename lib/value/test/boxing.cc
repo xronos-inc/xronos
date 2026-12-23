@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <type_traits>
 #include <utility>
 
 #include "xronos/abi/value.hh"
@@ -58,13 +59,40 @@ struct alignas(16) OverAligned {
 };
 static_assert(!xronos::value::detail::uses_inline_value_storage<OverAligned>);
 
+// Small and trivially copyable, but not an implicit-lifetime type: must not be
+// stored inline.
+struct NotImplicitLifetime {
+  explicit NotImplicitLifetime(int value_arg) noexcept
+      : value{value_arg} {}
+  NotImplicitLifetime(const NotImplicitLifetime&) = delete;
+  NotImplicitLifetime(NotImplicitLifetime&&) = delete;
+  auto operator=(const NotImplicitLifetime&) & -> NotImplicitLifetime& = default;
+  auto operator=(NotImplicitLifetime&&) & -> NotImplicitLifetime& = delete;
+  ~NotImplicitLifetime() = default;
+
+  int value;
+};
+static_assert(std::is_trivially_copyable_v<NotImplicitLifetime>);
+static_assert(!xronos::value::detail::uses_inline_value_storage<NotImplicitLifetime>);
+
+// Small, trivially copyable, and of implicit-lifetime type, but with a
+// subobject that is not: must not be stored inline.
+struct WrapsNotImplicitLifetime {
+  NotImplicitLifetime member{7};
+};
+static_assert(std::is_aggregate_v<WrapsNotImplicitLifetime>);
+static_assert(std::is_trivially_copyable_v<WrapsNotImplicitLifetime>);
+static_assert(!xronos::value::detail::uses_inline_value_storage<WrapsNotImplicitLifetime>);
+static_assert(std::is_trivially_copyable_v<NotImplicitLifetime[1]>);
+static_assert(!xronos::value::detail::uses_inline_value_storage<NotImplicitLifetime[1]>);
+
 // Non-trivial payload that counts live instances and copies.
 struct Tracked {
   static inline std::atomic<int> live{0};
   static inline std::atomic<int> copies{0};
 
-  explicit Tracked(std::string text)
-      : text{std::move(text)} {
+  explicit Tracked(std::string text_arg)
+      : text{std::move(text_arg)} {
     live++;
   }
   Tracked(const Tracked& other)
@@ -73,13 +101,41 @@ struct Tracked {
     copies++;
   }
   Tracked(Tracked&&) = delete;
-  auto operator=(const Tracked&) -> Tracked& = delete;
-  auto operator=(Tracked&&) -> Tracked& = delete;
+  auto operator=(const Tracked&) & -> Tracked& = delete;
+  auto operator=(Tracked&&) & -> Tracked& = delete;
   ~Tracked() { live--; }
 
   std::string text;
 };
 static_assert(!xronos::value::detail::uses_inline_value_storage<Tracked>);
+
+// Small and trivially copyable, but its constructor may throw.
+struct ThrowingInline {
+  explicit ThrowingInline(int value_arg)
+      : value{value_arg} {}
+
+  int value;
+};
+static_assert(xronos::value::detail::uses_inline_value_storage<ThrowingInline>);
+
+// Constructible from an rvalue of a class that stays incomplete.
+struct Incomplete;
+struct FromIncomplete {
+  explicit FromIncomplete(Incomplete&& source) noexcept;
+
+  int value;
+};
+static_assert(xronos::value::detail::uses_inline_value_storage<FromIncomplete>);
+
+// Boxing is noexcept exactly when the payload is stored inline and its
+// constructor cannot throw.
+static_assert(noexcept(make<xronos::abi::Void>()));
+static_assert(noexcept(make<Vec3>(Vec3{})));
+static_assert(noexcept(make<FromIncomplete>(std::declval<Incomplete&&>())));
+static_assert(!noexcept(make<ThrowingInline>(1)));
+static_assert(!noexcept(make<Matrix3>(Matrix3{})));
+static_assert(!noexcept(make<NotImplicitLifetime>(1)));
+static_assert(!noexcept(make<Tracked>(std::string{})));
 
 // True if `pointer` points into the object representation of `value`.
 auto points_into(const void* pointer, const AnyValue& value) -> bool {
@@ -143,6 +199,22 @@ TEST_CASE("over-aligned payloads use heap storage and are properly aligned", "[v
   REQUIRE(holds<OverAligned>(value));
   CHECK(reinterpret_cast<std::uintptr_t>(value.payload()) % alignof(OverAligned) == 0);
   CHECK(get_if<OverAligned>(value)->value == 1.5);
+}
+
+TEST_CASE("trivially copyable payloads that are not implicit-lifetime types use shared storage", "[value][boxing]") {
+  auto value = make<NotImplicitLifetime>(7);
+  REQUIRE(holds<NotImplicitLifetime>(value));
+  CHECK_FALSE(points_into(value.payload(), value));
+  const auto* payload = value.payload();
+
+  const AnyValue copy{value}; // NOLINT(performance-unnecessary-copy-initialization)
+  CHECK(copy.payload() == payload);
+  CHECK(get_if<NotImplicitLifetime>(copy)->value == 7);
+
+  const AnyValue target{std::move(value)};
+  CHECK_FALSE(value.has_value()); // NOLINT(bugprone-use-after-move,clang-analyzer-cplusplus.Move)
+  CHECK(target.payload() == payload);
+  CHECK(get_if<NotImplicitLifetime>(target)->value == 7);
 }
 
 TEST_CASE("copying shares the payload instead of copying it", "[value][boxing]") {

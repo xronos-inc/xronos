@@ -9,10 +9,10 @@
 // target and are always compiled. The DOMAIN checks pin the platform and
 // toolchain of the current sole compatibility domain -- Linux, GCC or Clang,
 // libstdc++ 11+ -- with layout probes for the libstdc++ types that cross the
-// boundary directly (std::string, the std::runtime_error base). Guarantees hold
-// within one domain, never across; another platform would add its own domain
-// checks. Included from every ABI header, so every translation unit at the
-// boundary is verified.
+// boundary directly (std::string, the std::runtime_error base,
+// std::unique_ptr). Guarantees hold within one domain, never across; another
+// platform would add its own domain checks. Included from every ABI header, so
+// every translation unit at the boundary is verified.
 //
 // The domain checks guard a layout disagreement between two INDEPENDENTLY built
 // artifacts across a DSO boundary. A single-toolchain, from-source build has no
@@ -24,21 +24,23 @@
 // ABI-diff tooling (e.g. libabigail).
 
 #include <chrono>
+#include <memory>
 #include <stdexcept>
 #include <string>
 
-namespace xronos::abi::inline v1::detail {
+namespace xronos::abi::inline v2::detail {
 
 // Portable checks: independent of the standard library, sound on any LP64
 // target, and so compiled in every build -- including single-compile ones.
 // NOLINTBEGIN(*-magic-numbers)
 static_assert(sizeof(void*) == 8, "The xronos ABI is only supported on 64-bit targets.");
 // nanoseconds holds a signed integer rep of at least 64 bits (int64_t on LP64),
-// so its size and alignment are 8 for any stdlib on LP64; the assert pins both.
-static_assert(sizeof(std::chrono::nanoseconds) == 8 && alignof(std::chrono::nanoseconds) == 8);
+// so its size and alignment are 8 for any stdlib on LP64; the asserts pin both.
+static_assert(sizeof(std::chrono::nanoseconds) == 8);
+static_assert(alignof(std::chrono::nanoseconds) == 8);
 // NOLINTEND(*-magic-numbers)
 
-} // namespace xronos::abi::inline v1::detail
+} // namespace xronos::abi::inline v2::detail
 
 #ifndef XRONOS_ABI_UNCHECKED_SINGLE_COMPILATION
 
@@ -65,20 +67,31 @@ static_assert(sizeof(std::chrono::nanoseconds) == 8 && alignof(std::chrono::nano
 #error "The xronos ABI is only supported on Linux."
 #endif
 
-namespace xronos::abi::inline v1::detail {
+namespace xronos::abi::inline v2::detail {
 
 // Layout probes for the libstdc++ standard-library types that cross the ABI
 // boundary directly. The expected values are the (stable, but not
 // soname-enforced) libstdc++ layouts on LP64 targets. The literals are the
 // contract, deliberately not named constants.
 // NOLINTBEGIN(*-magic-numbers)
-static_assert(sizeof(std::string) == 32 && alignof(std::string) == 8);
+static_assert(sizeof(std::string) == 32);
+static_assert(alignof(std::string) == 8);
 // The base of the exception types in exceptions.hh, thrown by the
 // implementation and caught by name on the SDK side.
-static_assert(sizeof(std::runtime_error) == 16 && alignof(std::runtime_error) == 8);
+static_assert(sizeof(std::runtime_error) == 16);
+static_assert(alignof(std::runtime_error) == 8);
+// The owner of each callback object passed to the backend. The libstdc++ ABI
+// policy prohibits changes to the size, alignment, or layout of the types the
+// C++ standard specifies, including types defined only in headers. No link
+// step detects a violation, because std::unique_ptr has no out-of-line symbols
+// in libstdc++.so, so these probes are the only check. With the default
+// deleter, libstdc++'s std::unique_ptr<T> has one non-empty member, a T*, for
+// every object type T. Its size and alignment therefore fix its whole layout.
+static_assert(sizeof(std::unique_ptr<int>) == 8);
+static_assert(alignof(std::unique_ptr<int>) == 8);
 // NOLINTEND(*-magic-numbers)
 
-} // namespace xronos::abi::inline v1::detail
+} // namespace xronos::abi::inline v2::detail
 
 #else // XRONOS_ABI_UNCHECKED_SINGLE_COMPILATION
 

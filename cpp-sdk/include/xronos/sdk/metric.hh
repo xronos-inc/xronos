@@ -24,8 +24,10 @@ namespace detail {
 inline auto register_metric(std::string_view name, const ReactorContext& context, std::string_view description,
                             std::string_view unit) -> std::uint64_t {
   return register_with_location(context, [&]() -> std::uint64_t {
+    // codeql::misra_deviation_begin(xronos-allocation-sized-by-application)
     return get_backend(context).register_metric(std::string{name}, ContextAccess::get_parent_uid(context),
                                                 std::string{description}, std::string{unit});
+    // codeql::misra_deviation_end(xronos-allocation-sized-by-application)
   });
 }
 
@@ -48,19 +50,23 @@ public:
    * @param description A human readable description of the metric.
    * @param unit The unit of values recorded using the metric.
    */
+  // codeql::misra_deviation_begin(xronos-allocation-sized-by-application)
   Metric(std::string_view name, const ReactorContext& context, std::string_view description, std::string_view unit = "")
       : Element{detail::register_metric(name, context, description, unit), name, context}
       , description_{description}
       , unit_{unit} {}
+  // codeql::misra_deviation_end(xronos-allocation-sized-by-application)
 
   /**
    * Get the description.
    */
-  [[nodiscard]] auto description() const noexcept -> const std::string& { return description_; }
+  [[nodiscard]] auto description() const& noexcept -> const std::string& { return description_; }
+  [[nodiscard]] auto description() const&& -> const std::string& = delete;
   /**
    * Get the unit.
    */
-  [[nodiscard]] auto unit() const noexcept -> const std::string& { return unit_; }
+  [[nodiscard]] auto unit() const& noexcept -> const std::string& { return unit_; }
+  [[nodiscard]] auto unit() const&& -> const std::string& = delete;
 
 private:
   std::string description_;

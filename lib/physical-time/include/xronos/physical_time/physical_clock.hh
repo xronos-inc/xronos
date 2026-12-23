@@ -15,7 +15,12 @@ namespace xronos::physical_time {
 // drive a run loop without waiting for real time to pass.
 class PhysicalClock {
 public:
+  PhysicalClock() = default;
   virtual ~PhysicalClock() = default;
+  PhysicalClock(const PhysicalClock&) = delete;
+  PhysicalClock(PhysicalClock&&) = delete;
+  auto operator=(const PhysicalClock&) & -> PhysicalClock& = delete;
+  auto operator=(PhysicalClock&&) & -> PhysicalClock& = delete;
 
   [[nodiscard]] virtual auto now() const noexcept -> core::TimePoint = 0;
 

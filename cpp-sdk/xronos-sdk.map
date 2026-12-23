@@ -16,10 +16,10 @@
       "xronos::sdk::Environment::execute()";
       "xronos::sdk::Environment::execute(xronos::sdk::RuntimeProvider const&)";
       "xronos::sdk::Environment::enable_telemetry(std::basic_string_view<char, std::char_traits<char> >, std::basic_string_view<char, std::char_traits<char> >)";
-      "xronos::sdk::detail::create_default_program_context()";
-      # The low-level Environment constructor is compiled here (it mints the
-      # concrete program context); the inline public constructors call it.
-      "xronos::sdk::Environment::Environment(bool, std::chrono::duration<long, std::ratio<1l, 1000000000l> >, bool)";
+      # The Environment constructor that checks the caller's ABI version and
+      # creates the concrete program context; the inline public constructors
+      # call it.
+      "xronos::sdk::Environment::Environment(bool, std::chrono::duration<long, std::ratio<1l, 1000000000l> >, bool, unsigned int, unsigned int)";
       "xronos::sdk::DefaultRuntimeProvider::get_runtime() const";
       "xronos::sdk::DefaultRuntimeProvider::version() const";
 
@@ -35,20 +35,20 @@
       # type across the SDK/implementation boundary -- in user code and in the
       # header-inline SDK glue (detail/element.hh catches InvalidNameError).
       #
-      # The abi types sit in `inline namespace v1`, so the demangled name MUST
-      # carry the v1: a wrong spelling exports nothing, and cross-DSO catch then
+      # The abi types sit in `inline namespace v2`, so the demangled name MUST
+      # carry the v2: a wrong spelling exports nothing, and cross-DSO catch then
       # silently degrades to libstdc++ name comparison here (and breaks outright
       # on macOS/libc++, which matches type_info by address). check-exported-
       # symbols.sh asserts these are present so the failure is loud, not silent.
       "typeinfo for xronos::sdk::VersionMismatchError";
       "typeinfo name for xronos::sdk::VersionMismatchError";
       "vtable for xronos::sdk::VersionMismatchError";
-      "typeinfo for xronos::abi::v1::ValidationError";
-      "typeinfo name for xronos::abi::v1::ValidationError";
-      "vtable for xronos::abi::v1::ValidationError";
-      "typeinfo for xronos::abi::v1::InvalidNameError";
-      "typeinfo name for xronos::abi::v1::InvalidNameError";
-      "vtable for xronos::abi::v1::InvalidNameError";
+      "typeinfo for xronos::abi::v2::ValidationError";
+      "typeinfo name for xronos::abi::v2::ValidationError";
+      "vtable for xronos::abi::v2::ValidationError";
+      "typeinfo for xronos::abi::v2::InvalidNameError";
+      "typeinfo name for xronos::abi::v2::InvalidNameError";
+      "vtable for xronos::abi::v2::InvalidNameError";
     };
 
   local:

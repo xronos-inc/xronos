@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // These tests enumerate the shapes the hierarchy rules allow and reject for
-// connections, reaction triggers, and reaction effects.
+// connections, reaction triggers, and reaction effects. They also check the
+// errors the periodic timer and reaction deadline checks report.
 
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -13,6 +15,7 @@
 #include "xronos/core/connection_graph.hh"
 #include "xronos/core/element.hh"
 #include "xronos/core/reactor_model.hh"
+#include "xronos/core/time.hh"
 #include "xronos/validator/checks.hh"
 #include "gtest/gtest.h"
 
@@ -341,6 +344,85 @@ TEST_F(HierarchyCheck, ModelCheckAcceptsConformingModel) {
       {.from_uid = child_output, .to_uid = parent_output, .delay = std::nullopt}));
 
   EXPECT_TRUE(validator::check_hierarchy(model_).has_value());
+}
+
+auto add_periodic_timer(core::ReactorModel& model, core::Duration offset, core::Duration period) -> std::uint64_t {
+  auto reactor = model.element_registry.add_new_element("reactor", core::ReactorTag{}, std::nullopt).value().get().uid;
+  auto properties = std::make_unique<core::PeriodicTimerProperties>();
+  properties->offset = offset;
+  properties->period = period;
+  return model.element_registry.add_new_element("timer", core::PeriodicTimerTag{std::move(properties)}, reactor)
+      .value()
+      .get()
+      .uid;
+}
+
+TEST(PeriodicTimerCheck, AcceptsZeroOffset) {
+  core::ReactorModel model{};
+  add_periodic_timer(model, core::Duration::zero(), std::chrono::milliseconds{10});
+  EXPECT_TRUE(validator::check_periodic_timers(model).has_value());
+}
+
+TEST(PeriodicTimerCheck, RejectsNegativeOffset) {
+  core::ReactorModel model{};
+  add_periodic_timer(model, std::chrono::nanoseconds{-5}, std::chrono::milliseconds{10});
+  auto result = validator::check_periodic_timers(model);
+  ASSERT_FALSE(result.has_value());
+  ASSERT_EQ(result.error().size(), 1);
+  EXPECT_EQ(result.error().front(),
+            "Timer offsets must be zero or greater, but timer reactor.timer has an offset of -5ns.");
+}
+
+TEST(PeriodicTimerCheck, RejectsZeroPeriod) {
+  core::ReactorModel model{};
+  add_periodic_timer(model, core::Duration::zero(), core::Duration::zero());
+  auto result = validator::check_periodic_timers(model);
+  ASSERT_FALSE(result.has_value());
+  ASSERT_EQ(result.error().size(), 1);
+  EXPECT_EQ(result.error().front(),
+            "Timer periods must be greater than zero, but timer reactor.timer has a period of 0ns.");
+}
+
+TEST(PeriodicTimerCheck, RejectsNegativePeriod) {
+  core::ReactorModel model{};
+  add_periodic_timer(model, core::Duration::zero(), std::chrono::nanoseconds{-5});
+  auto result = validator::check_periodic_timers(model);
+  ASSERT_FALSE(result.has_value());
+  ASSERT_EQ(result.error().size(), 1);
+  EXPECT_EQ(result.error().front(),
+            "Timer periods must be greater than zero, but timer reactor.timer has a period of -5ns.");
+}
+
+auto add_reaction_with_deadline(core::ReactorModel& model, std::optional<core::Duration> deadline) -> std::uint64_t {
+  auto reactor = model.element_registry.add_new_element("reactor", core::ReactorTag{}, std::nullopt).value().get().uid;
+  auto properties = std::make_unique<core::ReactionProperties>();
+  properties->deadline = deadline;
+  return model.element_registry.add_new_element("reaction", core::ReactionTag{std::move(properties)}, reactor)
+      .value()
+      .get()
+      .uid;
+}
+
+TEST(ReactionDeadlineCheck, AcceptsNoDeadline) {
+  core::ReactorModel model{};
+  add_reaction_with_deadline(model, std::nullopt);
+  EXPECT_TRUE(validator::check_reaction_deadlines(model).has_value());
+}
+
+TEST(ReactionDeadlineCheck, AcceptsZeroDeadline) {
+  core::ReactorModel model{};
+  add_reaction_with_deadline(model, core::Duration::zero());
+  EXPECT_TRUE(validator::check_reaction_deadlines(model).has_value());
+}
+
+TEST(ReactionDeadlineCheck, RejectsNegativeDeadline) {
+  core::ReactorModel model{};
+  add_reaction_with_deadline(model, std::chrono::nanoseconds{-5});
+  auto result = validator::check_reaction_deadlines(model);
+  ASSERT_FALSE(result.has_value());
+  ASSERT_EQ(result.error().size(), 1);
+  EXPECT_EQ(result.error().front(),
+            "Reaction deadlines must be zero or greater, but reaction reactor.reaction has a deadline of -5ns.");
 }
 
 } // namespace

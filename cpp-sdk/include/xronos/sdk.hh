@@ -15,6 +15,7 @@
  */
 
 // IWYU pragma: begin_exports
+#include "xronos/sdk/byte_sink.hh"
 #include "xronos/sdk/context.hh"
 #include "xronos/sdk/element.hh"
 #include "xronos/sdk/environment.hh"

@@ -15,14 +15,16 @@
 
 namespace xronos::backend {
 
+// codeql::misra_deviation_begin(xronos-allocation-sized-by-application)
 Backend::Backend(RuntimeFactory runtime_factory)
     : engine_{std::make_unique<Engine>()}
     , runtime_factory_{std::move(runtime_factory)} {}
 Backend::~Backend() = default;
 Backend::Backend(Backend&&) noexcept = default;
-auto Backend::operator=(Backend&&) noexcept -> Backend& = default;
+// codeql::misra_deviation_end(xronos-allocation-sized-by-application)
+auto Backend::operator=(Backend&&) & noexcept -> Backend& = default;
 
-auto Backend::abi() const noexcept -> abi::Backend& { return engine_->abi(); }
+auto Backend::abi() const& noexcept -> abi::Backend& { return engine_->abi(); }
 
 void Backend::set_runtime_factory(RuntimeFactory runtime_factory) { runtime_factory_ = std::move(runtime_factory); }
 

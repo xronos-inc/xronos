@@ -17,6 +17,7 @@
 #include <ranges>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <variant>
 #include <vector>
@@ -30,8 +31,8 @@ void DependencyGraph::init(const core::ReactorModel& model) {
   // ensure that each reaction has an entry in the maps (even if it does not
   // have dependencies).
   for (const auto& reaction : model.element_registry.elements_of_type<core::ReactionTag>()) {
-    weak_dependencies_.try_emplace(reaction.uid);
-    strong_dependencies_.try_emplace(reaction.uid);
+    std::ignore = weak_dependencies_.try_emplace(reaction.uid);
+    std::ignore = strong_dependencies_.try_emplace(reaction.uid);
   }
 
   // add reaction dependencies
@@ -41,17 +42,17 @@ void DependencyGraph::init(const core::ReactorModel& model) {
   if constexpr (util::log::debug_enabled) {
     auto debug = util::log::debug();
     debug << "Strong reaction dependencies:\n";
-    for (const auto& [reaction, dependencies] : strong_dependencies_) {
-      debug << "  - " << model.element_registry.get(reaction).fqn << " -> [";
-      for (auto dep : dependencies) {
+    for (const auto& reaction_dependencies : strong_dependencies_) {
+      debug << "  - " << model.element_registry.get(reaction_dependencies.first).fqn << " -> [";
+      for (auto dep : reaction_dependencies.second) {
         debug << model.element_registry.get(dep.reaction_uid).fqn << ", ";
       }
       debug << "]\n";
     }
     debug << "Weak reaction dependencies:\n";
-    for (const auto& [reaction, dependencies] : weak_dependencies_) {
-      debug << "  - " << model.element_registry.get(reaction).fqn << " -> [";
-      for (auto dep : dependencies) {
+    for (const auto& reaction_dependencies : weak_dependencies_) {
+      debug << "  - " << model.element_registry.get(reaction_dependencies.first).fqn << " -> [";
+      for (auto dep : reaction_dependencies.second) {
         debug << model.element_registry.get(dep.reaction_uid).fqn << " (" << dep.delay << "), ";
       }
       debug << "]\n";
@@ -69,14 +70,15 @@ void DependencyGraph::add_intra_rector_dependencies(const core::ElementRegistry&
 
     // ensure that each reaction has an entry in the map (even if it does not
     // have dependencies).
-    reactions_by_reactor[reaction.parent_uid.value()].emplace_back(
+    std::ignore = reactions_by_reactor[reaction.parent_uid.value()].emplace_back(
         core::get_properties<core::ReactionTag>(reaction).position, reaction.uid);
   }
 
-  for (auto& [_, reactions] : reactions_by_reactor) {
+  for (auto& reactions : std::views::values(reactions_by_reactor)) {
     std::ranges::sort(reactions);
-    for (std::uint64_t i{0}; i + 1 < reactions.size(); i++) {
-      add_strong_dependency(reactions.at(i + 1).uid, reactions.at(i).uid);
+    const std::size_t count = reactions.size();
+    for (std::uint64_t i{1}; i < count; i++) {
+      add_strong_dependency(reactions.at(i).uid, reactions.at(i - 1).uid);
     }
     if (reactions.size() > 1) {
       add_weak_dependency(reactions.front().uid, reactions.back().uid, core::Duration::zero());
@@ -97,7 +99,9 @@ void DependencyGraph::add_port_dependencies(const core::ReactorModel& model) {
     }
   }
 
-  for (const auto& [trigger_uid, downstream_reactions] : reactions_by_trigger) {
+  for (const auto& entry : reactions_by_trigger) {
+    const auto trigger_uid = entry.first;
+    const auto& downstream_reactions = entry.second;
     add_direct_access_dependencies(model, trigger_uid, downstream_reactions, reactions_by_effect);
     add_connection_dependencies(model, trigger_uid, downstream_reactions, reactions_by_effect);
   }
@@ -165,9 +169,10 @@ auto describe_cycle(const std::vector<std::uint64_t>& cycle, const core::Element
   }
   std::vector<DependencyConnection> cycle_connections;
   std::vector<std::uint64_t> cycle_ports;
-  for (std::size_t i = 0; i < cycle.size(); i++) {
+  const std::size_t cycle_length = cycle.size();
+  for (std::size_t i = 0; i < cycle_length; i++) {
     const auto& dependencies = strong_dependencies.at(cycle.at(i));
-    auto dependency_uid = cycle.at((i + 1) % cycle.size());
+    auto dependency_uid = cycle.at((i + 1) % cycle_length);
     for (const auto& dep : dependencies) {
       if (dep.reaction_uid != dependency_uid) {
         continue;
@@ -211,20 +216,23 @@ auto DependencyGraph::total_order(const core::ElementRegistry& elements) const
 
   std::vector<std::uint64_t> nodes;
   nodes.reserve(strong_dependencies_.size());
-  for (const auto& [uid, _] : strong_dependencies_) {
+  for (const auto uid : std::views::keys(strong_dependencies_)) {
     nodes.push_back(uid);
   }
   std::ranges::sort(nodes);
 
-  std::function<void(std::uint64_t)> visit = [&](std::uint64_t uid) -> void {
+  std::function<void(std::uint64_t)> visit = [this, &state, &order, &path, &cycle, &visit](std::uint64_t uid) -> void {
     auto [it, inserted] = state.try_emplace(uid, State::InProgress);
     if (!inserted) {
-      if (it->second == State::InProgress && cycle.empty()) {
+      if ((it->second == State::InProgress) && cycle.empty()) {
         auto cycle_start = std::ranges::find(path, uid);
         cycle.assign(cycle_start, path.end());
       }
       return;
     }
+    // The recursive calls below insert into the state map and may rehash it. A
+    // rehash invalidates iterators but not references to elements.
+    State& node_state = it->second;
     path.push_back(uid);
     if (auto deps = strong_dependencies_.find(uid); deps != strong_dependencies_.end()) {
       for (const auto& dep : deps->second) {
@@ -232,7 +240,7 @@ auto DependencyGraph::total_order(const core::ElementRegistry& elements) const
       }
     }
     path.pop_back();
-    it->second = State::Done;
+    node_state = State::Done;
     order.push_back(uid);
   };
 
@@ -241,7 +249,7 @@ auto DependencyGraph::total_order(const core::ElementRegistry& elements) const
   }
 
   if (!cycle.empty()) {
-    return nonstd::unexpected(describe_cycle(cycle, elements, strong_dependencies_));
+    return nonstd::make_unexpected(describe_cycle(cycle, elements, strong_dependencies_));
   }
 
   return order;

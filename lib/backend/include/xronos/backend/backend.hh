@@ -25,13 +25,14 @@ public:
   explicit Backend(RuntimeFactory runtime_factory);
   ~Backend();
   Backend(Backend&&) noexcept;
-  auto operator=(Backend&&) noexcept -> Backend&;
+  auto operator=(Backend&&) & noexcept -> Backend&;
   Backend(const Backend&) = delete;
-  auto operator=(const Backend&) = delete;
+  auto operator=(const Backend&) & = delete;
 
   // The backend's frozen cross-boundary view. Stable under moves of this
   // object and valid until it is destroyed.
-  [[nodiscard]] auto abi() const noexcept -> abi::Backend&;
+  [[nodiscard]] auto abi() const& noexcept -> abi::Backend&;
+  [[nodiscard]] auto abi() const&& -> abi::Backend& = delete;
 
   // Replaces the runtime factory. Must be called before `run`.
   void set_runtime_factory(RuntimeFactory runtime_factory);

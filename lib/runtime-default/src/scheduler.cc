@@ -15,7 +15,9 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <stdexcept>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -43,12 +45,32 @@ class VectorByteSink final : public abi::ByteSink {
 public:
   void write(const std::byte* data, std::size_t size) final {
     auto bytes = std::span{data, size};
-    buffer_.insert(buffer_.end(), bytes.begin(), bytes.end());
+    buffer_.resize(size_);
+    std::ignore = buffer_.insert(buffer_.end(), bytes.begin(), bytes.end());
+    size_ = buffer_.size();
   }
-  [[nodiscard]] auto take() && -> std::vector<std::byte> { return std::move(buffer_); }
+  // Growing the vector zero-fills the lent bytes.
+  [[nodiscard]] auto lend(std::size_t size) & -> std::byte* final {
+    if (size > (buffer_.max_size() - size_)) {
+      throw std::length_error{"A message of " + std::to_string(size_) + " bytes has no room for a lend of " +
+                              std::to_string(size) + " bytes."};
+    }
+    buffer_.resize(size_ + size);
+    return std::span{buffer_}.subspan(size_).data();
+  }
+  void commit(std::size_t size) final { size_ += size; }
+  // codeql::misra_deviation_begin(xronos-allocation-per-event)
+  [[nodiscard]] auto take() && -> std::vector<std::byte> {
+    buffer_.resize(size_);
+    return std::move(buffer_);
+  }
 
 private:
+  // Holds the bytes appended, followed by the bytes of an uncommitted lend.
   std::vector<std::byte> buffer_{};
+  // codeql::misra_deviation_end(xronos-allocation-per-event)
+  // The number of bytes appended.
+  std::size_t size_{0U};
 };
 
 } // namespace
@@ -57,7 +79,7 @@ void EventQueue::schedule_event(std::uint64_t element_uid, abi::AnyValue&& value
   // Every caller runs on the scheduler thread, so no wait in next_event is
   // in progress and none needs waking. next_event relies on this invariant.
   std::scoped_lock lock(mutex_);
-  event_queue_[tag].emplace_back(std::move(value), element_uid);
+  std::ignore = event_queue_[tag].emplace_back(std::move(value), element_uid);
 }
 
 auto EventQueue::trigger_physical_event(std::uint64_t element_uid, abi::AnyValue&& value) -> abi::TriggerStatus {
@@ -65,21 +87,26 @@ auto EventQueue::trigger_physical_event(std::uint64_t element_uid, abi::AnyValue
   if (!started_) {
     return abi::TriggerStatus::NotStarted;
   }
+  // A physical event's tag lies after the current tag and after the previous
+  // physical event's tag. The clock can still read the current tag's
+  // timestamp, or an earlier one after the system clock steps backward. A
+  // coarse clock can also repeat the previous physical event's timestamp.
+  // Two events of one element at one tag leave only the second value
+  // present. One nanosecond past the later of the two timestamps satisfies
+  // both bounds.
+  const core::TimePoint timestamp_floor{std::max(last_physical_event_timestamp_, current_tag_.timestamp())};
   core::TimePoint now{clock_.get().now()};
-  if (now <= last_physical_event_timestamp_) {
-    // On some platforms with low clock resolution we might get the same
-    // timestamp for consecutive calls to now(). If we were to use the same
-    // tag twice, for the same element, we would overwrite the event.
-    // Therefore, we increment the timestamp by one ns.
-    now = last_physical_event_timestamp_ + std::chrono::nanoseconds{1};
+  if (now <= timestamp_floor) {
+    now = timestamp_floor + std::chrono::nanoseconds{1};
   }
-  logical_time::Tag tag{now, 0};
+  logical_time::Tag tag{now, 0U};
+  util::assert_(tag > current_tag_);
   if (stopped_ || stop_requested_ || tag >= shutdown_bound_) {
     return abi::TriggerStatus::Stopped;
   }
   last_physical_event_timestamp_ = now;
 
-  event_queue_[tag].emplace_back(std::move(value), element_uid);
+  std::ignore = event_queue_[tag].emplace_back(std::move(value), element_uid);
   wait_interrupt_.interrupt();
   return abi::TriggerStatus::Accepted;
 }
@@ -99,14 +126,16 @@ auto EventQueue::next_event(const logical_time::Tag& max_tag, bool stoppable)
     // Every wait below ends on an interrupt and loops back here, so a stop
     // reaches a blocked call promptly.
     if (stoppable && stop_requested_) {
+      // codeql::misra_deviation_next_line(xronos-allocation-per-event)
       return decltype(event_queue_)::node_type{};
     }
     auto next_tag = next_tag_before_max();
     if (!next_tag.has_value() && !has_physical_events_) {
+      // codeql::misra_deviation_next_line(xronos-allocation-per-event)
       return decltype(event_queue_)::node_type{};
     }
     if (next_tag.has_value() && fast_mode_ && !has_physical_events_) {
-      return event_queue_.extract(event_queue_.begin());
+      return extract_head(lock);
     }
 
     // Wait for the physical clock to reach the next tag, or max_tag when no
@@ -128,22 +157,33 @@ auto EventQueue::next_event(const logical_time::Tag& max_tag, bool stoppable)
       continue;
     }
     if (!next_tag.has_value()) {
+      stopped_ = true;
+      // codeql::misra_deviation_next_line(xronos-allocation-per-event)
       return decltype(event_queue_)::node_type{};
     }
-    return event_queue_.extract(event_queue_.begin());
+    return extract_head(lock);
   }
+}
+
+auto EventQueue::extract_head(const std::unique_lock<std::mutex>& lock)
+    -> std::map<logical_time::Tag, std::vector<Event>>::node_type {
+  util::assert_(lock.owns_lock() && (lock.mutex() == &mutex_));
+  util::assert_(!event_queue_.empty());
+  current_tag_ = event_queue_.begin()->first;
+  return event_queue_.extract(event_queue_.begin());
 }
 
 void EventQueue::discard_events_at_tag(const logical_time::Tag& tag) noexcept {
   std::scoped_lock lock(mutex_);
-  event_queue_.erase(tag);
+  std::ignore = event_queue_.erase(tag);
 }
 
 void Scheduler::init(const core::ReactorModel& reactor_model, const RuntimeModel& runtime_model) {
   reactor_model_ = &reactor_model;
   runtime_model_ = &runtime_model;
 
-  for (auto index : std::views::iota(0U, runtime_model.ordered_reaction_uids.size())) {
+  const auto reaction_count = runtime_model.ordered_reaction_uids.size();
+  for (auto index : std::views::iota(0U, reaction_count)) {
     auto uid = runtime_model.ordered_reaction_uids.at(index);
     auto& properties = core::get_properties<core::ReactionTag>(reactor_model.element_registry.get(uid));
     // Guaranteed by validator::check_reaction_handlers on validated models.
@@ -181,9 +221,9 @@ void Scheduler::trigger_event(std::uint64_t element_uid, abi::AnyValue&& value) 
   auto it = runtime_model_->triggers.find(element_uid);
   if (it != runtime_model_->triggers.end()) {
     for (auto reaction_uid : it->second.triggered_reaction_uids) {
-      dbg << "  - " << reactor_model_->element_registry.get(element_uid).fqn << '\n';
+      dbg << "  - " << reactor_model_->element_registry.get(reaction_uid).fqn << '\n';
       util::assert_(reactions_.contains(reaction_uid));
-      triggered_reactions_.emplace_back(reactions_.at(reaction_uid));
+      std::ignore = triggered_reactions_.emplace_back(reactions_.at(reaction_uid));
     }
   }
 }
@@ -203,7 +243,7 @@ void Scheduler::set_port(std::uint64_t port_uid, abi::AnyValue&& value) {
   }
 
   trigger_event(port_uid, abi::AnyValue{value});
-  (void)deliver_segment(tree_it->second, std::move(value));
+  std::ignore = deliver_segment(tree_it->second, std::move(value));
 }
 
 auto Scheduler::deliver_segment(const ResolvedConnectionSegment& segment, abi::AnyValue&& value) noexcept -> bool {
@@ -216,24 +256,28 @@ auto Scheduler::deliver_segment(const ResolvedConnectionSegment& segment, abi::A
       trigger_event(delivery.port_uid, std::move(to_send));
     }
   };
-  for (std::size_t index = 0; index < segment.deliveries.size(); index++) {
-    if (index + 1 == segment.deliveries.size() && segment.serializations.empty()) {
+  const std::size_t count = segment.deliveries.size();
+  for (std::size_t index = 0; index < count; index++) {
+    const bool is_last = (index + 1) == count;
+    if (is_last && segment.serializations.empty()) {
       deliver(segment.deliveries.at(index), std::move(value));
-    } else {
-      deliver(segment.deliveries.at(index), abi::AnyValue{value});
+      return true;
     }
+    deliver(segment.deliveries.at(index), abi::AnyValue{value});
   }
 
   for (const auto& serialization : segment.serializations) {
     // Encode once per serializing port, however many deserializing ports
     // the crossing has.
+    // codeql::misra_deviation_next_line(xronos-allocation-per-event)
     std::vector<std::byte> bytes{};
     try {
       VectorByteSink sink{};
       serialization.serializer->serialize(value, sink);
       bytes = std::move(sink).take();
     } catch (...) {
-      handle_boundary_error(serialization.serialize_uid, serialization.deserializations.front().deserialize_uid, true);
+      handle_boundary_error(serialization.serialize_uid, serialization.deserializations.front().deserialize_uid,
+                            BoundaryOperation::Serialization, std::current_exception());
       return false;
     }
     for (const auto& deserialization : serialization.deserializations) {
@@ -243,9 +287,11 @@ auto Scheduler::deliver_segment(const ResolvedConnectionSegment& segment, abi::A
       try {
         decoded = deserialization.deserializer->deserialize(bytes.data(), bytes.size());
       } catch (...) {
-        handle_boundary_error(serialization.serialize_uid, deserialization.deserialize_uid, false);
+        handle_boundary_error(serialization.serialize_uid, deserialization.deserialize_uid,
+                              BoundaryOperation::Deserialization, std::current_exception());
         return false;
       }
+      // codeql::misra_deviation_next_line(xronos-recursion-bounded-by-application-structure)
       if (!deliver_segment(deserialization.segment, std::move(decoded))) {
         return false;
       }
@@ -255,39 +301,44 @@ auto Scheduler::deliver_segment(const ResolvedConnectionSegment& segment, abi::A
 }
 
 void Scheduler::handle_boundary_error(std::uint64_t serialize_uid, std::uint64_t deserialize_uid,
-                                      bool serializing) noexcept {
+                                      BoundaryOperation operation, std::exception_ptr error) noexcept {
+  util::assert_(error != nullptr);
   const auto& registry = reactor_model_->element_registry;
-  std::string message{serializing ? "Failed to serialize" : "Failed to deserialize"};
+  // codeql::misra_deviation_next_line(xronos-allocation-sized-by-application)
+  std::string message{(operation == BoundaryOperation::Serialization) ? "Failed to serialize"
+                                                                      : "Failed to deserialize"};
   message += " a value crossing the cross-boundary connection from ";
   message += registry.get(serialize_uid).fqn;
   message += " to ";
   message += registry.get(deserialize_uid).fqn;
   try {
-    throw;
-  } catch (const std::exception& error) {
+    std::rethrow_exception(error);
+  } catch (const std::exception& exception) {
     message += ": ";
-    message += error.what();
+    message += exception.what();
   } catch (...) {
   }
   util::log::error() << message << " Shutting down.";
   abort_execution_ = true;
   trigger_shutdown();
   if (active_exception_ == nullptr) {
-    active_exception_ = std::current_exception();
+    active_exception_ = std::move(error);
   } else {
     util::log::error() << "Dropping this exception because an earlier exception is already recorded.";
   }
 }
 
 void Scheduler::execute() {
-  start_tag_ = logical_time::Tag{clock_.get().now(), 0};
-  current_tag_ = start_tag_;
+  start_tag_ = logical_time::Tag{clock_.get().now(), 0U};
+  // The current tag starts one microstep before the start tag, so a run that
+  // processes no tag shuts down at the start tag.
+  current_tag_ = start_tag_.decrement_microstep();
   // The timeout bounds execution by `start + timeout` inclusive. An event at
   // exactly the timeout gets its own tag; shutdown follows one microstep
   // later.
   shutdown_bound_ = (start_tag_ + execution_properties_.timeout).increment_microstep();
 
-  event_queue_.mark_started(shutdown_bound_);
+  event_queue_.mark_started(start_tag_, shutdown_bound_);
   started_.store(true, std::memory_order_release);
   // Guards against an early exit (e.g., due to an exception) and ensures that
   // the scheduler is marked as stopped.
@@ -296,25 +347,30 @@ void Scheduler::execute() {
         : queue_{queue} {}
     StopGuard(const StopGuard&) = delete;
     StopGuard(StopGuard&&) = delete;
-    auto operator=(const StopGuard&) = delete;
-    auto operator=(StopGuard&&) = delete;
+    auto operator=(const StopGuard&) & = delete;
+    auto operator=(StopGuard&&) & = delete;
     ~StopGuard() { queue_.get().mark_stopped(); }
 
   private:
     std::reference_wrapper<EventQueue> queue_;
-  } stop_guard{event_queue_};
+  };
+  const StopGuard stop_guard{event_queue_};
 
-  util::log::debug() << "Scheduler starts execution at tag " << current_tag_;
+  util::log::debug() << "Scheduler starts execution at tag " << start_tag_;
 
   // Trigger all startup events and timers
   for (auto startup_uid : runtime_model_->startup_trigger_uids) {
     schedule_event(startup_uid, xronos::value::make<abi::Void>(), start_tag_);
   }
-  for (const auto& [timer_uid, properties] : runtime_model_->periodic_timer_properties) {
-    if (properties.offset == core::Duration::zero()) {
-      schedule_event(timer_uid, xronos::value::make<abi::Void>(), start_tag_);
+  // A timer's first event lies at its offset from the start tag. The delay
+  // overload of schedule_event counts from `current_tag_`, which lies before
+  // the start tag here.
+  for (const auto& timer : runtime_model_->periodic_timer_properties) {
+    const core::Duration offset = timer.second.offset;
+    if (offset == core::Duration::zero()) {
+      schedule_event(timer.first, xronos::value::make<abi::Void>(), start_tag_);
     } else {
-      schedule_event(timer_uid, xronos::value::make<abi::Void>(), properties.offset);
+      schedule_event(timer.first, xronos::value::make<abi::Void>(), start_tag_ + offset);
     }
   }
 
@@ -325,10 +381,12 @@ void Scheduler::execute() {
 
   util::log::debug() << "Triggering all shutdown events.";
 
-  // The shutdown tag is one microstep after the last processed tag instead
-  // of the shutdown bound. With a physical event this is unsound, since an
-  // event may still arrive before that tag; after a stop request the
-  // remaining events are abandoned deliberately.
+  // The shutdown tag is one microstep after the last processed tag, or the
+  // start tag when the run processed no tag. After a stop request, every
+  // program shuts down at that tag and abandons the remaining events.
+  // Otherwise, a program with physical events shuts down at the shutdown
+  // bound: a physical event could arrive at any tag before it, and the event
+  // loop's last wait made the queue reject every later one.
   auto shutdown_tag = shutdown_bound_;
   if (!has_physical_events_ || event_queue_.stop_requested()) {
     shutdown_tag = current_tag_ + core::Duration::zero();
@@ -349,7 +407,11 @@ void Scheduler::execute() {
   util::log::debug() << "Scheduler is done executing.";
 
   if (active_exception_ != nullptr) {
-    std::rethrow_exception(active_exception_);
+    // A Python exception from a reaction handler holds its traceback, whose
+    // frames can refer to the objects that own this scheduler. Keeping the
+    // exception after rethrowing it would form a reference cycle that Python's
+    // garbage collector cannot see.
+    std::rethrow_exception(std::exchange(active_exception_, nullptr));
   }
 }
 
@@ -359,8 +421,16 @@ auto Scheduler::process_next_tag(const logical_time::Tag& max_tag) -> bool {
 
 void Scheduler::process_shutdown_tag(const logical_time::Tag& shutdown_tag) {
   // The bound sits one microstep past the shutdown tag, so the wait extracts
-  // the events at the shutdown tag itself.
-  process_events(event_queue_.wait_for_shutdown_events(shutdown_tag + core::Duration::zero()));
+  // the events at the shutdown tag itself. Every event left in the queue lies
+  // at or after the shutdown tag, and only shutdown events remain at it.
+  auto events = event_queue_.wait_for_shutdown_events(shutdown_tag + core::Duration::zero());
+  if (runtime_model_->shutdown_trigger_uids.empty()) {
+    util::assert_(events.empty());
+  } else {
+    util::assert_(!events.empty() && events.key() == shutdown_tag);
+  }
+  // codeql::misra_deviation_next_line(xronos-allocation-per-event)
+  std::ignore = process_events(std::move(events));
 }
 
 auto Scheduler::process_events(std::map<logical_time::Tag, std::vector<Event>>::node_type event_handle) -> bool {
@@ -385,9 +455,9 @@ auto Scheduler::process_events(std::map<logical_time::Tag, std::vector<Event>>::
 
 void Scheduler::execute_triggered_reactions() {
   while (!triggered_reactions_.empty() && !abort_execution_) {
-    std::ranges::sort(triggered_reactions_);
-    auto [erase_begin, erase_end] = std::ranges::unique(triggered_reactions_);
-    triggered_reactions_.erase(erase_begin, erase_end);
+    std::ranges::sort(triggered_reactions_, {}, &Reaction::index);
+    auto [erase_begin, erase_end] = std::ranges::unique(triggered_reactions_, {}, &Reaction::index);
+    std::ignore = triggered_reactions_.erase(erase_begin, erase_end);
 
     auto& handler = triggered_reactions_.front().handler.get();
     execute_reaction(handler);
@@ -414,6 +484,7 @@ void Scheduler::execute_reaction(abi::ReactionHandler& handler) {
     handler.invoke();
   } catch (...) {
     const auto& fqn = reactor_model_->element_registry.get(triggered_reactions_.front().uid).fqn;
+    // codeql::misra_deviation_next_line(xronos-allocation-sized-by-application)
     std::string what{};
     try {
       throw;

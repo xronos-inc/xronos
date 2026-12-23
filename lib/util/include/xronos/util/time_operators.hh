@@ -9,6 +9,11 @@
 
 namespace xronos::util::inline operators {
 
+// Write a time point in local time to an ostream.
+//
+// The output has the format `YYYY-MM-DD HH:MM:SS.nnnnnnnnn +hhmm`, where `+hhmm` is the offset of local time from UTC.
+// If the C library cannot convert the time point to a calendar date, the output is the number of nanoseconds since the
+// epoch followed by `ns`.
 auto operator<<(std::ostream& os, std::chrono::time_point<std::chrono::system_clock, std::chrono::nanoseconds> tp)
     -> std::ostream&;
 inline auto operator<<(std::ostream& os, std::chrono::seconds dur) -> std::ostream& { return os << dur.count() << 's'; }

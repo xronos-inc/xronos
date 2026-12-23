@@ -1,4 +1,4 @@
-set(FMT_VERSION "12.2.0" CACHE STRING "{fmt} version")
+set(FMT_VERSION "12.2.1" CACHE STRING "{fmt} version")
 
 include(FetchContent)
 

@@ -13,27 +13,27 @@
 
 namespace xronos::logical_time {
 
-auto Tag::operator+(core::Duration delay) const -> Tag {
+auto operator+(const Tag& tag, core::Duration delay) -> Tag {
   util::assert_(delay >= core::Duration::zero());
   if (delay == core::Duration::zero()) {
-    return increment_microstep();
+    return tag.increment_microstep();
   }
 
-  if (core::Duration::max() - timestamp_.time_since_epoch() < delay) {
-    // If the above is true, then timestamp_ + delay will overflow. In this case,
-    // we simply return the max tag.
+  if (core::Duration::max() - tag.timestamp().time_since_epoch() < delay) {
+    // If the above is true, then tag.timestamp() + delay will overflow. In this
+    // case, we simply return the max tag.
     return Tag::max();
   }
 
-  return {timestamp_ + delay, 0};
+  return {tag.timestamp() + delay, 0U};
 }
 
-auto Tag::operator-(core::Duration delay) const -> Tag {
+auto operator-(const Tag& tag, core::Duration delay) -> Tag {
   util::assert_(delay >= core::Duration::zero());
   if (delay == core::Duration::zero()) {
-    return decrement_microstep();
+    return tag.decrement_microstep();
   }
-  return {timestamp_ - delay, std::numeric_limits<decltype(microstep_)>::max()};
+  return {tag.timestamp() - delay, std::numeric_limits<decltype(tag.microstep())>::max()};
 }
 
 auto Tag::increment_microstep() const -> Tag {
@@ -41,7 +41,7 @@ auto Tag::increment_microstep() const -> Tag {
     if (timestamp_ == core::TimePoint::max()) {
       return max();
     }
-    return {timestamp_ + std::chrono::nanoseconds{1}, 0};
+    return {timestamp_ + std::chrono::nanoseconds{1}, 0U};
   }
   return {timestamp_, microstep_ + 1};
 }

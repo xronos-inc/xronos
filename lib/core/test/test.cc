@@ -1,20 +1,22 @@
 // SPDX-FileCopyrightText: Copyright (c) Xronos Inc.
 // SPDX-License-Identifier: BSD-3-Clause
 
-// These tests check the connection trees computed by the connection graph.
-// The graph stores connections in unordered containers, so the tests never
-// rely on the order of trees, receiving ports, or deserializations. They
-// look up vertices by uid instead.
+// These tests check the element registry and the connection trees computed
+// by the connection graph. The graph stores connections in unordered
+// containers, so the tests never rely on the order of trees, receiving
+// ports, or deserializations. They look up vertices by uid instead.
 
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <optional>
+#include <stdexcept>
 #include <vector>
 
 #include "catch2/catch_test_macros.hpp"
 #include "xronos/core/connection_graph.hh"
 #include "xronos/core/element.hh"
+#include "xronos/core/element_registry.hh"
 #include "xronos/core/time.hh"
 
 namespace {
@@ -375,6 +377,17 @@ TEST_CASE("Delays inside a boundary crossing accumulate onto its receiving ports
   const auto& deserialization = serialization.deserializations.front();
   REQUIRE(deserialization.segment.receiving_ports.size() == 1);
   CHECK(deserialization.segment.receiving_ports.front().delay == std::optional<Duration>{3s});
+}
+
+TEST_CASE("Adding an element under a parent uid that names no element throws", "[core]") {
+  xronos::core::ElementRegistry registry{};
+  auto reactor = registry.add_new_element("main", xronos::core::ReactorTag{}, std::nullopt);
+  REQUIRE(reactor.has_value());
+  const ElementID unknown_uid{reactor->get().uid + 1};
+
+  CHECK_THROWS_AS((void)registry.add_new_element("child", xronos::core::ReactorTag{}, unknown_uid), std::out_of_range);
+  // The rejected call added no element.
+  CHECK_FALSE(registry.contains(unknown_uid));
 }
 
 } // namespace

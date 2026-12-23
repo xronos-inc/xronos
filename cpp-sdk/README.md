@@ -4,10 +4,10 @@ Build the Xronos C++ SDK `xronos-sdk` and the Xronos runtime `xronos-lib`.
 
 ## System Requirements
 
-- Ubuntu 22.04 or later
+- Ubuntu 24.04 or later
 - amd64 or arm64 architecture
 - GNU-compliant C++ compiler that supports the C++20 standard
-  - gcc 11 or later
+  - gcc 12 or later
   - clang 16 or later
 - CMake 3.28 or later
 
@@ -18,24 +18,7 @@ See [docs.xronos.com](https://docs.xronos.com) for the most up-to-date system re
 ### Install build dependencies
 
 ```shell
-sudo apt install build-essential zlib1g-dev git
-```
-
-### Install CMake
-
-On systems older than Ubuntu 24.04, CMake 3.28 needs to be installed from the Kitware ppa.
-The following shows how to install CMake 3.28 on Ubuntu 22.04.
-
-```shell
-wget -O - https://apt.kitware.com/keys/kitware-archive-latest.asc 2>/dev/null | gpg --dearmor - | sudo tee /usr/share/keyrings/kitware-archive-keyring.gpg >/dev/null
-echo "deb [signed-by=/usr/share/keyrings/kitware-archive-keyring.gpg] https://apt.kitware.com/ubuntu/ $(lsb_release -sc) main" | sudo tee /etc/apt/sources.list.d/kitware.list >/dev/null
-sudo apt update
-```
-
-Install CMake:
-
-```shell
-sudo apt install -y cmake=3.28.6-0kitware1ubuntu22.04.1 cmake-data=3.28.6-0kitware1ubuntu22.04.1
+sudo apt install build-essential cmake zlib1g-dev git
 ```
 
 ## Build `xronos-sdk`

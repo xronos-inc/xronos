@@ -24,6 +24,7 @@ struct ReactionProperties {
   std::optional<Duration> deadline;
 };
 
+// codeql::misra_deviation_next_line(xronos-allocation-sized-by-application)
 struct MetricProperties {
   std::string description;
   std::string unit;
@@ -34,6 +35,7 @@ struct PeriodicTimerProperties {
   Duration period;
 };
 
+// codeql::misra_deviation_next_line(xronos-allocation-sized-by-application)
 struct ExportInfo {
   std::string value_type;
   std::string encoding;
@@ -72,6 +74,7 @@ struct StartupTag {};
 using ElementType = std::variant<MetricTag, PeriodicTimerTag, PhysicalEventTag, InputPortTag, OutputPortTag,
                                  ProgrammableTimerTag, ReactionTag, ReactorTag, ShutdownTag, StartupTag>;
 
+// codeql::misra_deviation_next_line(xronos-allocation-sized-by-application)
 struct Element {
   std::string name;
   std::string fqn;
@@ -81,7 +84,7 @@ struct Element {
 };
 
 template <class T>
-auto get_properties(const Element& element) noexcept -> auto&
+auto get_properties(const Element& element) -> auto&
   requires requires(T type) { type.properties; }
 {
   return *std::get<T>(element.type).properties;

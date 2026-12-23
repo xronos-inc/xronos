@@ -13,6 +13,7 @@ namespace xronos::runtime::default_ {
 
 auto DefaultRuntime::initialize_reactor_program(const core::ReactorModel& model, const ExecutionProperties& properties)
     -> std::unique_ptr<ProgramHandle> {
+  // codeql::misra_deviation_next_line(xronos-allocation-sized-by-application)
   auto handle = std::make_unique<detail::DefaultRuntimeImpl>(properties);
   handle->initialize(model);
   return handle;

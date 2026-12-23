@@ -4,6 +4,7 @@
 #ifndef XRONOS_ABI_VALUE_HH
 #define XRONOS_ABI_VALUE_HH
 
+#include <array>
 #include <cstddef>
 #include <type_traits>
 #include <utility>
@@ -34,14 +35,15 @@
 // copies, moves, or destroys values depends on this header alone and is
 // thereby structurally unable to create or inspect payloads.
 //
-// FROZEN: `AnyValue` is 64 bytes (8-byte manager pointer + 56-byte storage
-// union) with 8-byte alignment -- one cache line. This layout must never
-// change; new capabilities are added behind `ValueManager`, not by growing
-// the struct. The size was chosen empirically: inline storage beats shared
-// storage at every payload size that fits, and 64 is the largest total size
-// whose cache-footprint cost is not measurable.
+// FROZEN: `AnyValue` is 64 bytes (8-byte manager pointer + 56-byte storage)
+// with 8-byte alignment -- one cache line. This layout must never
+// change. New capabilities go into `ValueManager` rather than into the
+// struct. version.hh states when `ValueManager` may gain methods. The size
+// was chosen empirically: inline storage beats shared storage at every
+// payload size that fits, and 64 is the largest total size whose
+// cache-footprint cost is not measurable.
 
-namespace xronos::abi::inline v1 {
+namespace xronos::abi::inline v2 {
 
 class AnyValue;
 
@@ -53,17 +55,13 @@ class AnyValue;
 // is never sent through ports.
 struct Void {};
 
-// The storage of an `AnyValue`: either a pointer to heap storage or a small
-// payload stored inline. Which of the two is active is known only to the
-// `ValueManager` that created the value; code outside the manager must not
-// interpret this union.
-union ValueStorage {
-  void* ptr;
-  // Deliberately a raw array, not std::array: the layout of the frozen
-  // 56-byte buffer is guaranteed by the language itself rather than by
-  // library convention.
-  // NOLINTNEXTLINE(*-avoid-c-arrays, *-magic-numbers) frozen layout, see above
-  alignas(8) std::byte buf[56];
+// The storage of an `AnyValue`: untyped bytes that hold a payload inline or
+// refer to a payload on the heap. Only the `ValueManager` that created the
+// value knows how the bytes are used; code outside the manager must not
+// interpret them.
+struct ValueStorage {
+  // NOLINTNEXTLINE(*-magic-numbers) frozen layout, see the static_asserts below
+  alignas(8) std::array<std::byte, 56> buf;
 };
 
 // Per-payload-type manager that implements copy/move/destroy and payload
@@ -90,7 +88,13 @@ public:
   // comparing manager instances across independently loaded objects.
   [[nodiscard]] virtual auto type_name() const noexcept -> const char* = 0;
 
+  ValueManager(const ValueManager&) = delete;
+  ValueManager(ValueManager&&) = delete;
+  auto operator=(const ValueManager&) & -> ValueManager& = delete;
+  auto operator=(ValueManager&&) & -> ValueManager& = delete;
+
 protected:
+  ValueManager() = default;
   // Managers are immortal statics; nothing destroys them through the
   // interface.
   ~ValueManager() = default;
@@ -108,8 +112,7 @@ protected:
 // events of `void` type carry a boxed `Void` rather than the empty value.
 class AnyValue {
 public:
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-union-access)
-  static constexpr std::size_t inline_capacity = sizeof(ValueStorage::buf);
+  static constexpr std::size_t inline_capacity = sizeof(ValueStorage{}.buf);
 
   constexpr AnyValue() noexcept = default;
 
@@ -125,7 +128,7 @@ public:
     }
   }
 
-  auto operator=(const AnyValue& other) -> AnyValue& {
+  auto operator=(const AnyValue& other) & -> AnyValue& {
     if (this != &other) {
       AnyValue copy{other};
       *this = std::move(copy);
@@ -133,7 +136,7 @@ public:
     return *this;
   }
 
-  auto operator=(AnyValue&& other) noexcept -> AnyValue& {
+  auto operator=(AnyValue&& other) & noexcept -> AnyValue& {
     if (this != &other) {
       reset();
       if (other.manager_ != nullptr) {
@@ -158,9 +161,10 @@ public:
 
   [[nodiscard]] auto manager() const noexcept -> const ValueManager* { return manager_; }
 
-  [[nodiscard]] auto payload() const noexcept -> const void* {
-    return manager_ != nullptr ? manager_->payload(*this) : nullptr;
+  [[nodiscard]] auto payload() const& noexcept -> const void* {
+    return (manager_ != nullptr) ? manager_->payload(*this) : nullptr;
   }
+  [[nodiscard]] auto payload() const&& -> const void* = delete;
 
 private:
   friend class ValueManager;
@@ -175,6 +179,9 @@ private:
 static_assert(sizeof(AnyValue) == 64);
 static_assert(alignof(AnyValue) == 8);
 static_assert(std::is_standard_layout_v<AnyValue>);
+static_assert(sizeof(ValueStorage) == 56);
+static_assert(alignof(ValueStorage) == 8);
+static_assert(std::is_standard_layout_v<ValueStorage>);
 // NOLINTEND(*-magic-numbers)
 
 inline auto ValueManager::storage(AnyValue& value) noexcept -> ValueStorage& { return value.storage_; }
@@ -183,6 +190,6 @@ inline void ValueManager::set_manager(AnyValue& value, const ValueManager* manag
   value.manager_ = manager;
 }
 
-} // namespace xronos::abi::inline v1
+} // namespace xronos::abi::inline v2
 
 #endif // XRONOS_ABI_VALUE_HH

@@ -13,40 +13,53 @@
 
 // The version of the ABI between the header-only SDK and its implementation.
 //
-// This pair is the only compatibility gate between an SDK-compiled artifact
-// (a node `.so` or an app with a `main()`) and an implementation `.so`.
-// Package versions (SDK, CLI, implementation releases) are diagnostics only.
+// This pair decides whether an SDK-compiled artifact (a node `.so` or an
+// executable with a `main()`) is compatible with an implementation `.so`.
+// A host checks a node's pair against its own when it loads the node. A
+// program that links `libxronos-sdk` passes its pair to the library when it
+// constructs an `Environment`, and the library checks it. The SOVERSION of
+// `libxronos-sdk` is the major version, so the dynamic loader also rejects a
+// library of another major version. Package versions (SDK, CLI,
+// implementation releases) are diagnostics only.
 //
 // Rules:
-//  - Appending a virtual method to the end of an ABI interface, or a field
-//    to the end of `NodeDescriptor` (node.hh), bumps the minor version.
+//  - Appending a virtual method to the end of an interface that the
+//    implementation implements, or a field to the end of `NodeDescriptor`
+//    (node.hh), bumps the minor version.
+//  - An interface that consumers implement (`ValueManager`, `Node`, and the
+//    callback interfaces in backend.hh) is frozen within a major version. A
+//    caller of such an interface cannot tell which minor version compiled a
+//    given object, so it cannot know whether an appended method exists.
 //  - Any other change to the ABI surface (reordering, insertion, removal,
-//    changing a signature or a frozen value type) bumps the major version.
+//    changing a signature or a frozen value type) bumps the major version
+//    and resets the minor version to 0.
 //  - An implementation accepts a consumer iff the majors are equal and the
 //    implementation's minor is >= the consumer's minor (the `supports` check
-//    below, applied by every implementation-provided backend factory and by
-//    hosts vetting a loaded node's descriptor).
+//    below).
+//
+// Inline non-virtual members are outside the ABI surface, because each side
+// of the boundary compiles its own copy.
 
-namespace xronos::abi::inline v1 {
+namespace xronos::abi::inline v2 {
 
-inline constexpr std::uint32_t version_major = 1;
-inline constexpr std::uint32_t version_minor = 1;
+inline constexpr std::uint32_t version_major = 2;
+inline constexpr std::uint32_t version_minor = 0;
 
-// All ABI types live in the inline namespace `v1`, which encodes the major
+// All ABI types live in the inline namespace `v2`, which encodes the major
 // version: qualified names stay `xronos::abi::X`, but mangled names and
 // typeinfo carry the major, so different majors are structurally unrelated
 // types (a gate bug cannot silently mix their vtable layouts), and a future
 // host can implement two majors side by side. A major bump renames the
 // inline namespace together with this constant.
-static_assert(version_major == 1, "keep the inline namespace (v1) in sync with version_major");
+static_assert(version_major == 2, "keep the inline namespace (v2) in sync with version_major");
 
 // The acceptance rule, evaluated by an implementation against the ABI
 // version a consumer was compiled with (this header's constants, as seen at
 // the implementation's own compile time).
 [[nodiscard]] constexpr auto supports(std::uint32_t consumer_major, std::uint32_t consumer_minor) noexcept -> bool {
-  return consumer_major == version_major && consumer_minor <= version_minor;
+  return (consumer_major == version_major) && (consumer_minor <= version_minor);
 }
 
-} // namespace xronos::abi::inline v1
+} // namespace xronos::abi::inline v2
 
 #endif // XRONOS_ABI_VERSION_HH

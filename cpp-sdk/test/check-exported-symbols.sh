@@ -5,8 +5,8 @@
 #
 #   * Positive -- the compiled SDK API is present, and so is the RTTI of the
 #     exception types thrown inside the library and caught by type across the
-#     boundary. The abi exceptions live in `inline namespace v1`; if the map
-#     spells them without the v1 the export silently no-ops and cross-DSO
+#     boundary. The abi exceptions live in `inline namespace v2`; if the map
+#     spells them without the v2 the export silently no-ops and cross-DSO
 #     catch degrades to name comparison (invisible to tests, broken on
 #     macOS/libc++). Pinning the typeinfo here makes that failure loud.
 #   * Negative -- NOTHING else under xronos:: is exported. Every internal
@@ -39,22 +39,21 @@ require_demangled() {
   fi
 }
 
-# Positive: the compiled SDK API. The factory is what every program's inline
-# Environment constructors link against; losing it breaks consumers at link
-# time only after installation, so pin it here.
-require_demangled 'xronos::sdk::detail::create_default_program_context()'
+# Positive: the compiled SDK API. Every program's inline Environment
+# constructors link against the constructor that checks the ABI version;
+# losing it breaks consumers at link time only after installation, so pin it
+# here.
+require_demangled 'xronos::sdk::Environment::Environment(bool, std::chrono::duration<long, std::ratio<1l, 1000000000l> >, bool, unsigned int, unsigned int)'
 require_demangled 'xronos::sdk::Environment::execute()'
 require_demangled 'xronos::sdk::Environment::enable_telemetry('
-# The compiled low-level constructor the inline public constructors delegate to.
-require_demangled 'xronos::sdk::Environment::Environment(bool,'
 require_demangled 'xronos::sdk::DefaultRuntimeProvider::version() const'
 # DefaultRuntimeProvider is constructed in consumer code (the `xronos run`
 # version probe) while its vtable lives only here, so it must stay exported.
 require_demangled 'vtable for xronos::sdk::DefaultRuntimeProvider'
-# RTTI of the boundary-crossing exceptions -- the v1 spelling is the trap.
+# RTTI of the boundary-crossing exceptions -- the v2 spelling is the trap.
 require_demangled 'typeinfo for xronos::sdk::VersionMismatchError'
-require_demangled 'typeinfo for xronos::abi::v1::ValidationError'
-require_demangled 'typeinfo for xronos::abi::v1::InvalidNameError'
+require_demangled 'typeinfo for xronos::abi::v2::ValidationError'
+require_demangled 'typeinfo for xronos::abi::v2::InvalidNameError'
 
 # Negative (the core invariant): the ONLY xronos:: symbols exported are the
 # SDK API/RTTI and the RTTI of the two boundary-crossing abi exceptions.
@@ -65,7 +64,7 @@ leaked="$(printf '%s\n' "$exported_names" \
   | sed -E 's/^(typeinfo name|typeinfo|vtable) for //' \
   | grep -E '^xronos::' \
   | grep -vE '^xronos::sdk::' \
-  | grep -vE '^xronos::abi::v1::(ValidationError|InvalidNameError)$' \
+  | grep -vE '^xronos::abi::v2::(ValidationError|InvalidNameError)$' \
   | sort -u || true)"
 
 if [[ -n "$leaked" ]]; then

@@ -42,7 +42,7 @@ target_link_libraries(xronos-runtime-default
   xronos::xronos-util
   xronos::xronos-value)
 target_include_directories(xronos-runtime-default PRIVATE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include>)
-target_compile_options(xronos-runtime-default PRIVATE -Wall $<$<BOOL:${XRONOS_STRICT_WARNINGS}>:-Wextra -pedantic -Werror>)
+xronos_target_warnings(xronos-runtime-default)
 set_target_properties(xronos-runtime-default PROPERTIES VERIFY_INTERFACE_HEADER_SETS ON)
 
 set_target_properties(xronos-runtime-default PROPERTIES VERSION "${PROJECT_VERSION}" SOVERSION 1)

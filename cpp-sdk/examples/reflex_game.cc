@@ -3,7 +3,6 @@
 
 #include <atomic>
 #include <chrono>
-#include <cstdint>
 #include <cstdio>
 #include <iostream>
 #include <random>
@@ -24,7 +23,7 @@ private:
 
   std::mt19937 rand{
       std::random_device{}()}; // NOTE: originally used get_physical_time().time_since_epoch().count() as seed
-  std::uniform_int_distribution<std::uint64_t> dist;
+  std::uniform_int_distribution<std::chrono::milliseconds::rep> dist;
 
 public:
   // Constructor taking duration parameters

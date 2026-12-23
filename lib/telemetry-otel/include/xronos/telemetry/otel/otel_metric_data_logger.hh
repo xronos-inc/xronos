@@ -18,7 +18,8 @@ class OtelMetricDataLogger : public xronos::telemetry::MetricDataLogger {
 public:
   OtelMetricDataLogger(const xronos::telemetry::AttributeManager& attribute_manager,
                        const core::ElementRegistry& element_registry)
-      : attribute_manager_(attribute_manager)
+      : xronos::telemetry::MetricDataLogger()
+      , attribute_manager_(attribute_manager)
       , element_registry_(element_registry) {}
 
   void record(const core::Element& metric, const runtime::TimeAccess& time_access, MetricValue value) final;

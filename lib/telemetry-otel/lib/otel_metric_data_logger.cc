@@ -30,6 +30,7 @@ void OtelMetricDataLogger::record(const core::Element& metric, const runtime::Ti
   auto attributes = get_low_cardinality_attributes(attribute_manager_, element_registry_, metric);
 
   // add additional low cardinality attributes
+  // codeql::misra_deviation_begin(xronos-allocation-per-event)
   attributes["xronos.unit"] = metric_properties.unit;
 
   // Compute list of low cardinality attributes. This assumes that all
@@ -45,6 +46,7 @@ void OtelMetricDataLogger::record(const core::Element& metric, const runtime::Ti
   // add additional high cardinality attributes
   set_common_high_cardinality_attributes(time_access, attributes);
   attributes["xronos.description"] = metric_properties.description;
+  // codeql::misra_deviation_end(xronos-allocation-per-event)
 
   // log the event
   auto timestamp = std::chrono::time_point_cast<std::chrono::system_clock::duration>(time_access.get_timestamp());

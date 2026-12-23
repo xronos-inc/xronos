@@ -10,6 +10,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <unordered_map>
 #include <variant>
 
@@ -25,26 +26,42 @@ using AttributeValue = std::variant<std::string, bool, std::int64_t, double>;
 
 using AttributeMap = std::unordered_map<std::string, AttributeValue>;
 
+/// The outcome of adding attributes to an `AttributeManager`.
+enum class AddAttributeStatus : std::uint8_t {
+  Added,
+  /// The element already has an attribute with the key. The existing value
+  /// stays.
+  KeyExists,
+  /// The manager is sealed and leaves its attributes unchanged.
+  Sealed,
+};
+
+/** Stores the attributes of elements and resolves them through the element hierarchy.
+ *
+ * Each key is added once per element, and an added value never changes. After
+ * `seal()`, the manager rejects every addition, so readers see a fixed set of
+ * attributes. Any thread may add or read attributes. A mutex therefore guards
+ * every member, and it orders each addition before or after the seal.
+ */
 class AttributeManager {
 public:
-  /** Set a single attribute for the given element. */
-  void set_attribute(std::uint64_t uid, std::string_view key, const AttributeValue& value);
-  /** Set multiple attributes for the given element. */
-  void set_attributes(std::uint64_t uid, AttributeMap attributes);
-
-  /** Add a new attribute for the given element.
+  /** Add an attribute to the given element unless the element already has the key.
    *
-   * Similar to `set_attribute`, but only adds new attributes that are not previously present.
-   * Returns `true` if the attribute was inserted.
+   * Returns `Sealed` without a change once `seal()` has been called.
    */
-  auto add_attribute(std::uint64_t uid, std::string_view key, const AttributeValue& value) -> bool;
+  [[nodiscard]] auto add_attribute(std::uint64_t uid, std::string_view key, const AttributeValue& value)
+      -> AddAttributeStatus;
 
-  /** Add multiple attributes for the given element.
+  /** Add multiple attributes to the given element.
    *
-   * Similar to `set_attributes`, but only adds new attributes that are not previously present.
-   * Returns `true` if all attributes were inserted.
+   * Adds each key the element does not have yet. Returns `KeyExists` if the
+   * element already had at least one of the keys. Returns `Sealed` without a
+   * change once `seal()` has been called.
    */
-  auto add_attributes(std::uint64_t uid, AttributeMap attributes) -> bool;
+  [[nodiscard]] auto add_attributes(std::uint64_t uid, AttributeMap attributes) -> AddAttributeStatus;
+
+  /// Reject all further additions.
+  void seal();
 
   /** Retrieve the attributes of the given element.
    *
@@ -57,50 +74,59 @@ public:
                                 const std::function<ValueType(const AttributeValue&)>& convert) const -> MapType;
 
   auto get_attributes(std::uint64_t uid, const core::ElementRegistry& element_registry) const -> AttributeMap {
+    // codeql::misra_deviation_begin(xronos-allocation-per-event)
     return get_attributes_converted<AttributeMap, AttributeValue>(uid, element_registry,
                                                                   [](const auto& value) -> auto { return value; });
+    // codeql::misra_deviation_end(xronos-allocation-per-event)
   }
 
 private:
+  // codeql::misra_deviation_next_line(xronos-allocation-sized-by-application)
   std::unordered_map<std::uint64_t, AttributeMap> attribute_maps_{};
   mutable std::mutex mutex_{};
+  bool sealed_{false};
 
-  auto try_emplace_and_get_attribute_map(std::uint64_t uid) -> AttributeMap&;
+  auto try_emplace_and_get_attribute_map(std::uint64_t uid) & -> AttributeMap&;
 
   template <class MapType, class ValueType>
-  void get_attributes_recursive(std::uint64_t uid, const core::ElementRegistry& element_registry,
-                                const std::function<ValueType(const AttributeValue&)>& convert, MapType& result) const;
+  void collect_attributes_with_ancestors(std::uint64_t uid, const core::ElementRegistry& element_registry,
+                                         const std::function<ValueType(const AttributeValue&)>& convert,
+                                         MapType& result) const;
 };
 
 template <class MapType, class ValueType>
 auto AttributeManager::get_attributes_converted(std::uint64_t uid, const core::ElementRegistry& element_registry,
                                                 const std::function<ValueType(const AttributeValue&)>& convert) const
     -> MapType {
+  // codeql::misra_deviation_begin(xronos-allocation-per-event)
   MapType attributes{};
-  get_attributes_recursive(uid, element_registry, convert, attributes);
+  collect_attributes_with_ancestors(uid, element_registry, convert, attributes);
   return attributes;
+  // codeql::misra_deviation_end(xronos-allocation-per-event)
 }
 
 template <class MapType, class ValueType>
-void AttributeManager::get_attributes_recursive(std::uint64_t uid, const core::ElementRegistry& element_registry,
-                                                const std::function<ValueType(const AttributeValue&)>& convert,
-                                                MapType& result) const {
-  {
-    std::scoped_lock lock{mutex_};
-    auto iterator = attribute_maps_.find(uid);
-    if (iterator != attribute_maps_.end()) {
-      for (const auto& [key, value] : iterator->second) {
-        result.try_emplace(key, convert(value));
+void AttributeManager::collect_attributes_with_ancestors(std::uint64_t uid,
+                                                         const core::ElementRegistry& element_registry,
+                                                         const std::function<ValueType(const AttributeValue&)>& convert,
+                                                         MapType& result) const {
+  std::optional<core::ElementID> current_uid{uid};
+  while (current_uid.has_value()) {
+    {
+      std::scoped_lock lock{mutex_};
+      auto iterator = attribute_maps_.find(*current_uid);
+      if (iterator != attribute_maps_.end()) {
+        for (const auto& attribute : iterator->second) {
+          // The walk visits an element before its parents, so a failed
+          // insertion keeps the attribute of the nearer element.
+          std::ignore = result.try_emplace(attribute.first, convert(attribute.second));
+        }
       }
     }
-  }
-
-  const auto& element_info = element_registry.get(uid);
-  if (element_info.parent_uid.has_value()) {
-    get_attributes_recursive(element_info.parent_uid.value(), element_registry, convert, result);
+    current_uid = element_registry.get(*current_uid).parent_uid;
   }
 }
 
-}; // namespace xronos::telemetry
+} // namespace xronos::telemetry
 
 #endif // XRONOS_TELEMETRY_ATTRIBUTE_MANAGER_HH

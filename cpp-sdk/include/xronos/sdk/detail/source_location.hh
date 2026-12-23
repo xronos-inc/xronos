@@ -32,8 +32,10 @@ struct SourceLocationView {
 
   [[nodiscard]] auto to_abi() const -> abi::SourceLocation {
     return {
+        // codeql::misra_deviation_begin(xronos-allocation-sized-by-application)
         .file = std::string{file},
         .function = std::string{function},
+        // codeql::misra_deviation_end(xronos-allocation-sized-by-application)
         .start_line = start_line,
         .end_line = end_line,
         .start_column = start_column,

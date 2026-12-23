@@ -19,7 +19,8 @@ class OtelReactionSpanLogger : public ReactionSpanLogger {
 
 public:
   OtelReactionSpanLogger(const AttributeManager& attribute_manager, const core::ElementRegistry& element_registry)
-      : attribute_manager_(attribute_manager)
+      : ReactionSpanLogger()
+      , attribute_manager_(attribute_manager)
       , element_registry_(element_registry) {}
 
   auto record_reaction_span(std::uint64_t reaction_uid, const runtime::ProgramHandle& program_handle)

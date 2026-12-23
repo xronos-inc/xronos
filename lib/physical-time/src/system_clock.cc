@@ -6,6 +6,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <mutex>
+#include <stop_token>
 
 #include "xronos/core/time.hh"
 #include "xronos/physical_time/interrupt.hh"
@@ -15,16 +16,23 @@ namespace xronos::physical_time {
 auto SystemClock::now() const noexcept -> core::TimePoint { return std::chrono::system_clock::now(); }
 
 auto SystemClock::wait_until(core::TimePoint time_point, const InterruptToken& interrupt) const noexcept -> bool {
-  // Using thread-local variables to avoid frequent allocation of
-  // condition_variable_any's internal mutex. The mutex and lock do not guard
-  // anything, but they are required by the condition variable. The predicate
-  // is always false so that only the time point or the interrupt ends the
-  // wait.
-  thread_local std::mutex mutex{};
-  thread_local std::condition_variable_any condition{};
+  // A std::condition_variable_any would take the stop token directly, but
+  // libstdc++ allocates its internal mutex on construction. A
+  // std::condition_variable does not allocate, so a stop callback wakes it.
+  // The callback notifies under the mutex, so an interrupt that comes after
+  // the predicate's check notifies only once the waiter waits. The callback
+  // runs in its constructor if the interrupt came earlier, so it is
+  // constructed before the lock is taken. Its destructor waits for a running
+  // callback, so the lock is declared after it and released before.
+  std::mutex mutex{};
+  std::condition_variable condition{};
+  const std::stop_callback notify_on_interrupt{interrupt.stop_token(), [&mutex, &condition] {
+                                                 const std::scoped_lock guard{mutex};
+                                                 condition.notify_all();
+                                               }};
   std::unique_lock<std::mutex> lock{mutex};
-  condition.wait_until(lock, interrupt.stop_token(), time_point, [] { return false; });
-  return !interrupt.interrupted();
+  const bool interrupted = condition.wait_until(lock, time_point, [&interrupt] { return interrupt.interrupted(); });
+  return !interrupted;
 }
 
 } // namespace xronos::physical_time

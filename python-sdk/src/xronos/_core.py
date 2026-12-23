@@ -10,6 +10,7 @@
 import datetime
 import enum
 import inspect
+import weakref
 from collections.abc import Callable
 from typing import (
     Any,
@@ -65,6 +66,29 @@ def get_source_location() -> sdk.SourceLocation:
         start_column=col_offset,
         end_column=end_col_offset,
     )
+
+
+def _weak_method(method: Callable[[], None], error: str) -> Callable[[], None]:
+    """Return a function that calls the bound ``method`` and holds its object weakly.
+
+    Python's garbage collector cannot traverse references held by native code.
+    A function held by a native object must therefore not hold the Python
+    object that owns the native object. Such a reference would form a cycle
+    that the garbage collector never frees.
+
+    The caller must keep the method's object alive for as long as native code
+    may call the function. If the object has been freed, the function raises a
+    ``RuntimeError`` with the message ``error``.
+    """
+    ref = weakref.WeakMethod(method)
+
+    def call() -> None:
+        bound = ref()
+        if bound is None:
+            raise RuntimeError(error)
+        bound()
+
+    return call
 
 
 def _article(name: str) -> str:
@@ -180,6 +204,7 @@ class Element:
 
         Raises:
             KeyError: If the attribute key was added before.
+            ValidationError: If called once execution has started.
         """
         _check_type(key, str, param="key", func="Element.add_attribute")
         _check_type(
@@ -203,6 +228,7 @@ class Element:
 
         Raises:
             KeyError: If any attribute key was added before.
+            ValidationError: If called once execution has started.
         """
         _check_attributes(attributes, func="Element.add_attributes")
         result = self.__sdk_instance.add_attributes(attributes)
@@ -515,7 +541,8 @@ class TriggerStatus(enum.Enum):
     """The application has not yet started and the event was dropped."""
 
     STOPPED = 2
-    """The application has stopped executing and the event was dropped."""
+    """The application shuts down before it can process the event, and the event
+    was dropped."""
 
     UNKNOWN = 3
     """The runtime reported a status that this SDK version does not recognize;
@@ -660,12 +687,7 @@ class Environment:
         else:
             self.__sdk_env = sdk.Environment(fast, render_reactor_graph=True)
 
-        #: List of contained reactors.
-        #:
-        #: Used for keeping references to all reactors created via
-        #: `create_reactor`. This ensures that the garbage collector does not
-        #: delete reactors, even if the user does not assign them to a variable or
-        #: the variable goes out of scope.
+        #: The reactors that `create_reactor` created.
         self.__reactors = list["Reactor"]()
 
     @overload
@@ -767,11 +789,9 @@ class Environment:
         _check_type(name, str, param="name", func=func)
         checked_class = Reactor._checked_cast_to_subclass(reactor_class, func)
         context = self.__sdk_env.context(get_source_location())
-        reactor = checked_class._create_instance(name, context, *args, **kwargs)
-
-        # keep a reference to the created reactor
-        self.__reactors.append(reactor)
-        return reactor
+        return checked_class._create_instance(
+            name, context, self.__reactors, *args, **kwargs
+        )
 
     def execute(self) -> None:
         """Execute the application.
@@ -833,7 +853,14 @@ class Reactor(Element):
             )
 
         super().__init__(
-            sdk.Reactor(self.__name, self.__container_context, self._assemble)
+            sdk.Reactor(
+                self.__name,
+                self.__container_context,
+                _weak_method(
+                    self._assemble,
+                    f"Reactor {self.__name} was freed before the runtime assembled it.",
+                ),
+            )
         )
         self.__initialized = True
 
@@ -848,12 +875,7 @@ class Reactor(Element):
         for name, desc in unique_element_declarations.items():
             self.__elements[name] = desc._create_instance(self)
 
-        #: List of contained reactors.
-        #:
-        #: Used for keeping references to all reactors created via
-        #: `create_reactor`. This ensures that the garbage collector does not
-        #: delete reactors, even if the user does not assign them to a variable or
-        #: the variable goes out of scope.
+        #: The reactors that `create_reactor` created.
         self.__reactors = list["Reactor"]()
 
     @property
@@ -865,11 +887,17 @@ class Reactor(Element):
         cls,
         name: str,
         context: sdk.EnvironmentContext | sdk.ReactorContext,
+        container_reactors: list["Reactor"],
+        /,
         *args: Any,
         **kwargs: Any,
     ) -> Self:
         reactor = cls.__new__(cls, *args, **kwargs)
         reactor.__pre_init(name, context)
+        # Once `super().__init__()` returns, the runtime executes the reactor
+        # even if the rest of `__init__` raises. The runtime holds the reactor
+        # only weakly, so the container must hold it before `__init__` runs.
+        container_reactors.append(reactor)
         reactor.__init__(*args, **kwargs)
         if not hasattr(reactor, "_Reactor__initialized"):
             raise TypeError(
@@ -1019,7 +1047,8 @@ class Reactor(Element):
     def shutdown(self) -> Shutdown:
         """Shutdown event source.
 
-        Emits one event before execution ends.
+        Emits one event before execution ends. The reactions it triggers may run
+        even if the reactor's startup reactions did not.
         """
         return Shutdown(self.__sdk_instance.shutdown)
 
@@ -1147,11 +1176,9 @@ class Reactor(Element):
         _check_type(name, str, param="name", func=func)
         checked_class = Reactor._checked_cast_to_subclass(reactor_class, func)
         context = self._context(get_source_location())
-        reactor = checked_class._create_instance(name, context, *args, **kwargs)
-
-        # keep a reference to the created reactor
-        self.__reactors.append(reactor)
-        return reactor
+        return checked_class._create_instance(
+            name, context, self.__reactors, *args, **kwargs
+        )
 
 
 class AbsentError(Exception):
@@ -1579,7 +1606,26 @@ class Reaction(Element):
                 f"{error_message}"
             )
 
-        sdk_reaction.set_handler(handler)
+        #: The handler that the reaction declaration returns.
+        self.__handler: Callable[[], None] = handler
+
+        # The native reaction must not hold the handler, which typically refers
+        # to the reactor (see `_weak_method`). The reactor keeps this reaction
+        # alive in its elements. The function below reads the handler directly,
+        # because a call through `_weak_method` would add a function call to
+        # each invocation of the reaction.
+        ref = weakref.ref(self)
+        fqn = sdk_reaction.fqn
+
+        def call_handler() -> None:
+            reaction = ref()
+            if reaction is None:
+                raise RuntimeError(
+                    f"Reaction {fqn} was freed before the runtime called its handler."
+                )
+            reaction.__handler()
+
+        sdk_reaction.set_handler(call_handler)
 
     @staticmethod
     def __check_handler_signature(

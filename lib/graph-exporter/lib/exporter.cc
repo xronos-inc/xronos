@@ -5,13 +5,12 @@
 
 #include <chrono>
 #include <cstdint>
-#include <cstdlib>
-#include <cstring>
 #include <functional>
 #include <optional>
 #include <ranges>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <unordered_map>
 #include <variant>
 #include <vector>
@@ -34,11 +33,12 @@
 #include "xronos/source_location/source_location.hh"
 #include "xronos/telemetry/attribute_manager.hh"
 #include "xronos/util/assert.hh"
+#include "xronos/util/env.hh"
 #include "xronos/util/logging.hh"
 
 namespace xronos::graph_exporter {
 
-namespace detail {
+namespace {
 
 class AttributeValueSetter {
 public:
@@ -73,10 +73,10 @@ public:
     metric.set_description(type.properties->description);
 
     auto attributes = attribute_manager_.get().get_attributes(element_.get().uid(), element_registry_);
-    for (const auto& [key, value] : attributes) {
+    for (const auto& entry : attributes) {
       auto& attribute = *metric.add_attributes();
-      attribute.set_key(key);
-      std::visit(AttributeValueSetter{attribute}, value);
+      attribute.set_key(entry.first);
+      std::visit(AttributeValueSetter{attribute}, entry.second);
     }
   }
 
@@ -112,7 +112,11 @@ public:
     }
   }
 
-  void operator()([[maybe_unused]] const core::ReactorTag& type) { element_.get().mutable_reactor(); }
+  void operator()([[maybe_unused]] const core::ReactorTag& type) {
+    // ReactorInstance has no fields. The call only sets the oneof case of the
+    // element to reactor.
+    std::ignore = element_.get().mutable_reactor();
+  }
 
   void operator()([[maybe_unused]] const core::ShutdownTag& type) {
     auto& timer = *element_.get().mutable_timer();
@@ -149,10 +153,10 @@ void serialize_connections(const core::ConnectionGraph& connection_graph, messag
     connection_properties[properties.from_uid].push_back(&properties);
   }
 
-  for (const auto& [from_uid, properties] : connection_properties) {
+  for (const auto& entry : connection_properties) {
     auto& connection = *graph.add_connections();
-    connection.set_from_uid(from_uid);
-    for (const core::ConnectionProperties* props : properties) {
+    connection.set_from_uid(entry.first);
+    for (const core::ConnectionProperties* props : entry.second) {
       auto& target = *connection.add_targets();
       target.set_to_uid(props->to_uid);
       auto& target_properties = *target.mutable_properties();
@@ -172,7 +176,7 @@ auto serialize_containment(const core::ElementRegistry& element_registry, messag
   for (const auto& reactor : element_registry.elements_of_type<core::ReactorTag>()) {
     auto res = containees.try_emplace(reactor.uid);
     util::assert_(res.second);
-  };
+  }
 
   // Fill in the containees
   for (const auto& element : element_registry.elements()) {
@@ -182,10 +186,10 @@ auto serialize_containment(const core::ElementRegistry& element_registry, messag
   }
 
   // Serialize the data structure
-  for (const auto& [container_uid, containee_uids] : containees) {
+  for (const auto& entry : containees) {
     auto& containment = *graph.add_containments();
-    containment.set_container_uid(container_uid);
-    for (auto containee_uid : containee_uids) {
+    containment.set_container_uid(entry.first);
+    for (auto containee_uid : entry.second) {
       containment.add_containee_uids(containee_uid);
     }
   }
@@ -209,28 +213,28 @@ auto serialize_reaction_dependencies(const core::ElementRegistry& element_regist
   }
 }
 
-void serialize_reactor_model(const core::ReactorModel& model, const telemetry::AttributeManager& attribute_manager,
-                             messages::reactor_graph::Graph& graph) {
-  serialize_reactor_elements(model.element_registry, attribute_manager, graph);
-  serialize_connections(model.connection_graph, graph);
-  serialize_containment(model.element_registry, graph);
-  serialize_reaction_dependencies(model.element_registry, model.reaction_dependency_registry, graph);
-}
-
 void serialize_fqn(std::string_view fqn, messages::source_info::ElementSourceInfo& source_info) {
-  std::size_t start = 0;
-  std::size_t end = 0;
-  while ((end = fqn.find('.', start)) != std::string_view::npos) {
-    source_info.add_fqn(std::string(fqn.substr(start, end - start)));
-    start = end + 1;
+  // Not const: a split view caches its begin, so only a mutable view is
+  // iterable.
+  auto names = fqn | std::views::split('.');
+  for (const auto name : names) {
+    // In GCC 11, a segment's end is a sentinel, which the std::string
+    // iterator constructor does not accept.
+    auto chars = name | std::views::common;
+    source_info.add_fqn(std::string(chars.begin(), chars.end()));
   }
-  source_info.add_fqn(std::string(fqn.substr(start)));
 }
 
 void serialize_source_locations(const core::ElementRegistry& element_registry,
                                 const source_location::SourceLocationRegistry& source_location_registry,
                                 messages::source_info::SourceInfo& source_infos) {
-  for (const auto& [uid, source_location] : source_location_registry.all_locations()) {
+  // The CodeQL database does not attach the body of a range-based for loop
+  // with a structured binding to its function, and the analysis then reports
+  // serialize_fqn as unreachable. This loop therefore declares no structured
+  // binding.
+  for (const auto& entry : source_location_registry.all_locations()) {
+    const auto uid = entry.first;
+    const auto& source_location = entry.second;
     auto* source_info = source_infos.add_infos();
     source_info->set_uid(uid);
 
@@ -244,6 +248,24 @@ void serialize_source_locations(const core::ElementRegistry& element_registry,
     frame->set_col_offset(source_location.start_column);
     frame->set_end_col_offset(source_location.end_column);
   }
+}
+
+auto get_diagram_server_endpoint() -> std::string {
+  const std::string port = util::get_env_or_default("XRONOS_PROGRAM_INFO_PORT", "50051");
+  const std::string host = util::get_env_or_default("XRONOS_PROGRAM_INFO_HOST", "localhost");
+  return host + ":" + port;
+}
+
+} // namespace
+
+namespace detail {
+
+void serialize_reactor_model(const core::ReactorModel& model, const telemetry::AttributeManager& attribute_manager,
+                             messages::reactor_graph::Graph& graph) {
+  serialize_reactor_elements(model.element_registry, attribute_manager, graph);
+  serialize_connections(model.connection_graph, graph);
+  serialize_containment(model.element_registry, graph);
+  serialize_reaction_dependencies(model.element_registry, model.reaction_dependency_registry, graph);
 }
 
 auto build_graph_with_metadata(const core::ReactorModel& model, const telemetry::AttributeManager& attribute_manager,
@@ -275,34 +297,24 @@ auto send_reactor_graph_to_diagram_server(const core::ReactorModel& model,
   return status;
 }
 
-auto get_diagram_server_endpoint() -> std::string {
-  const char* diagram_server_endpoint_port = std::getenv("XRONOS_PROGRAM_INFO_PORT");
-  if (diagram_server_endpoint_port == nullptr || strlen(diagram_server_endpoint_port) == 0) {
-    diagram_server_endpoint_port = "50051";
-  }
-  const char* diagram_server_endpoint_host = std::getenv("XRONOS_PROGRAM_INFO_HOST");
-  if (diagram_server_endpoint_host == nullptr || strlen(diagram_server_endpoint_host) == 0) {
-    diagram_server_endpoint_host = "localhost";
-  }
-  return std::string{diagram_server_endpoint_host} + ":" + std::string{diagram_server_endpoint_port};
-}
-
 } // namespace detail
 
 void send_reactor_graph_to_diagram_server(const core::ReactorModel& model,
                                           const telemetry::AttributeManager& attribute_manager,
                                           const source_location::SourceLocationRegistry& source_location_registry) {
-  std::string host{detail::get_diagram_server_endpoint()};
+  std::string host{get_diagram_server_endpoint()};
   util::log::debug() << "Sending reactor graph to diagram server endpoint at " << host;
 
   auto status = detail::send_reactor_graph_to_diagram_server(model, attribute_manager, source_location_registry, host);
 
-  constexpr int ERROR_CODE_FAILED_TO_CONNECT = 14;
-  constexpr int ERROR_CODE_DEADLINE_EXCEEDED = 4;
-  if (!status.ok() && status.error_code() != ERROR_CODE_FAILED_TO_CONNECT &&
-      status.error_code() != ERROR_CODE_DEADLINE_EXCEEDED) {
-    util::log::warn() << "Sending the reactor graph for rendering failed with message: " << status.error_message();
+  if (status.ok()) {
     return;
+  }
+  // Programs usually run without a diagram server, so a failed connection or
+  // an expired deadline is not reported.
+  const ::grpc::StatusCode code = status.error_code();
+  if ((code != ::grpc::StatusCode::UNAVAILABLE) && (code != ::grpc::StatusCode::DEADLINE_EXCEEDED)) {
+    util::log::warn() << "Sending the reactor graph for rendering failed with message: " << status.error_message();
   }
 }
 

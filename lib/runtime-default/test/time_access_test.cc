@@ -15,7 +15,7 @@
 #include <thread>
 #include <utility>
 
-#include "xronos/abi/backend.hh"
+#include "function_reaction_handler.hh"
 #include "xronos/core/element.hh"
 #include "xronos/core/reactor_model.hh"
 #include "xronos/core/time.hh"
@@ -27,17 +27,7 @@ namespace {
 
 using namespace std::chrono_literals;
 using xronos::core::TimePoint;
-
-// Bridges plain callables to the ABI's owned reaction-handler interface.
-class FunctionReactionHandler final : public xronos::abi::ReactionHandler {
-public:
-  explicit FunctionReactionHandler(std::function<void()> handler)
-      : handler_{std::move(handler)} {}
-  void invoke() final { handler_(); }
-
-private:
-  std::function<void()> handler_;
-};
+using xronos::runtime::default_::testing::FunctionReactionHandler;
 
 // A model with one reactor whose startup reaction runs `on_startup`.
 struct StartupProgram {

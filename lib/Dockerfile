@@ -1,8 +1,8 @@
-# syntax=docker/dockerfile:1-labs@sha256:ad43eec41369d9ef94412c0d1eb3203d12218d01da225afc92a3aeba3a0e7796
+# syntax=docker/dockerfile:1-labs@sha256:36366b12c1dffb228bb25e9feffb73707b93388f084f4927d2b7686dba29e76a
 
 FROM scratch AS src
 WORKDIR /xronos/lib
-COPY --parents abi backend core dependency-graph graph-exporter graph-messages logical-time physical-time runtime-default runtime-interfaces source-location telemetry telemetry-otel util validator value .
+COPY --parents abi backend cmake core dependency-graph graph-exporter graph-messages logical-time physical-time runtime-default runtime-interfaces source-location telemetry telemetry-otel util validator value .
 COPY CMakeLists.txt Config.cmake.in .
 
 FROM base AS common

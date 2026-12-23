@@ -3,6 +3,7 @@
 
 #include "xronos/sdk/environment.hh"
 
+#include <cstdint>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -10,6 +11,7 @@
 #include <utility>
 
 #include "xronos/abi/backend.hh"
+#include "xronos/abi/version.hh"
 #include "xronos/backend/backend.hh"
 #include "xronos/runtime/default/default_runtime.hh"
 #include "xronos/runtime/interfaces.hh"
@@ -23,20 +25,22 @@ namespace xronos::sdk::detail {
 
 // The concrete program context the SDK library hands out: owns the complete
 // default backend by value. It is defined only in this translation unit --
-// create_default_program_context is its only constructor, and the Environment
+// create_program_context is its only constructor, and the Environment
 // bodies below hold it by its concrete type to drive the backend directly (no
 // downcast). Header-inline code only ever sees it upcast to the ProgramContext
 // interface, through Environment::program_context().
 class DefaultProgramContext final : public ProgramContext {
 public:
   explicit DefaultProgramContext(backend::RuntimeFactory runtime_factory)
-      : backend_{std::move(runtime_factory)} {}
+      : ProgramContext{}
+      , backend_{std::move(runtime_factory)} {}
 
-  [[nodiscard]] auto backend() const noexcept -> abi::Backend& final { return backend_.abi(); }
+  [[nodiscard]] auto backend() const& noexcept -> abi::Backend& final { return backend_.abi(); }
+  [[nodiscard]] auto backend() const&& -> abi::Backend& = delete;
 
   // The backend's full surface, for driving the lifecycle and environment-level
   // configuration across the implementation-side seam.
-  [[nodiscard]] auto backend_impl() noexcept -> backend::Backend& { return backend_; }
+  [[nodiscard]] auto backend_impl() & noexcept -> backend::Backend& { return backend_; }
 
 private:
   backend::Backend backend_;
@@ -48,6 +52,25 @@ namespace xronos::sdk {
 
 namespace {
 
+// Creates the program context for a caller compiled against ABI version
+// abi_version_major.abi_version_minor. Throws VersionMismatchError unless this
+// library supports that version.
+auto create_program_context(std::uint32_t abi_version_major, std::uint32_t abi_version_minor)
+    -> std::shared_ptr<detail::DefaultProgramContext> {
+  if (!abi::supports(abi_version_major, abi_version_minor)) {
+    constexpr std::string_view library_version = config::VERSION;
+    throw VersionMismatchError(
+        "Xronos SDK ABI version mismatch: the application was compiled against ABI version " +
+        std::to_string(abi_version_major) + "." + std::to_string(abi_version_minor) +
+        ", but the linked Xronos SDK library (version " + std::string{library_version} + ") implements ABI version " +
+        std::to_string(abi::version_major) + "." + std::to_string(abi::version_minor) +
+        ". Run the application with an SDK library of ABI major version " + std::to_string(abi_version_major) +
+        " and minor version " + std::to_string(abi_version_minor) + " or later.");
+  }
+  return std::make_shared<detail::DefaultProgramContext>(
+      [] { return std::make_unique<runtime::default_::DefaultRuntime>(); });
+}
+
 // Shared by both execute() overloads so the provider overload can reject a
 // repeat call before it mutates the backend.
 [[noreturn]] void throw_executed_twice() {
@@ -57,8 +80,9 @@ namespace {
 
 } // namespace
 
-Environment::Environment(bool fast_mode, Duration timeout, bool render_reactor_graph)
-    : default_program_context_{detail::create_default_program_context()}
+Environment::Environment(bool fast_mode, Duration timeout, bool render_reactor_graph, std::uint32_t abi_version_major,
+                         std::uint32_t abi_version_minor)
+    : default_program_context_{create_program_context(abi_version_major, abi_version_minor)}
     , program_context_{default_program_context_} // implicit, compiler-checked upcast to the interface
     , timeout_{timeout}
     , fast_mode_{fast_mode}
@@ -114,15 +138,5 @@ void Environment::execute(const RuntimeProvider& runtime_provider) {
 void Environment::enable_telemetry(std::string_view application_name, std::string_view endpoint) {
   default_program_context_->backend_impl().enable_telemetry(application_name, endpoint);
 }
-
-namespace detail {
-
-// Declared in environment.hh; the inline Environment constructors call it to
-// obtain a program context from the linked SDK library.
-auto create_default_program_context() -> std::shared_ptr<DefaultProgramContext> {
-  return std::make_shared<DefaultProgramContext>([] { return std::make_unique<runtime::default_::DefaultRuntime>(); });
-}
-
-} // namespace detail
 
 } // namespace xronos::sdk

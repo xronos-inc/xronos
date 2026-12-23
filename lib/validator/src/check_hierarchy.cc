@@ -101,7 +101,7 @@ auto check_connection_hierarchy(const core::ElementRegistry& registry, core::Ele
   // The generic rule statement speaks of an enclosing reactor. At the top
   // level that reactor is the implicit root, which the user never sees, so a
   // violation between top-level reactors gets a wording of its own.
-  auto is_top_level_reactor = [&](const std::optional<core::ElementID>& reactor) {
+  auto is_top_level_reactor = [&registry](const std::optional<core::ElementID>& reactor) {
     return reactor.has_value() && !registry.get(*reactor).parent_uid.has_value();
   };
   if (is_top_level_reactor(from_reactor) && is_top_level_reactor(to_reactor)) {
@@ -167,8 +167,9 @@ auto check_hierarchy(const core::ReactorModel& model) -> nonstd::expected<void, 
   }
   std::ranges::sort(connections, {}, [](const auto* connection) { return connection->to_uid; });
   for (const auto* connection : connections) {
-    if (auto error = check_connection_hierarchy(registry, connection->from_uid, connection->to_uid)) {
-      error_messages.push_back(std::move(*error));
+    if (auto error = check_connection_hierarchy(registry, connection->from_uid, connection->to_uid);
+        error.has_value()) {
+      error_messages.push_back(*std::move(error));
     }
   }
 
@@ -180,20 +181,22 @@ auto check_hierarchy(const core::ReactorModel& model) -> nonstd::expected<void, 
     return result;
   };
   for (const auto& reaction : registry.elements_of_type<core::ReactionTag>()) {
-    for (const auto uid : sorted(model.reaction_dependency_registry.get_triggers(reaction.uid))) {
-      if (auto error = check_trigger_hierarchy(registry, reaction.uid, uid)) {
-        error_messages.push_back(std::move(*error));
+    const auto triggers = sorted(model.reaction_dependency_registry.get_triggers(reaction.uid));
+    for (const auto uid : triggers) {
+      if (auto error = check_trigger_hierarchy(registry, reaction.uid, uid); error.has_value()) {
+        error_messages.push_back(*std::move(error));
       }
     }
-    for (const auto uid : sorted(model.reaction_dependency_registry.get_effects(reaction.uid))) {
-      if (auto error = check_effect_hierarchy(registry, reaction.uid, uid)) {
-        error_messages.push_back(std::move(*error));
+    const auto effects = sorted(model.reaction_dependency_registry.get_effects(reaction.uid));
+    for (const auto uid : effects) {
+      if (auto error = check_effect_hierarchy(registry, reaction.uid, uid); error.has_value()) {
+        error_messages.push_back(*std::move(error));
       }
     }
   }
 
   if (!error_messages.empty()) {
-    return nonstd::unexpected{std::move(error_messages)};
+    return nonstd::make_unexpected(std::move(error_messages));
   }
 
   return {};

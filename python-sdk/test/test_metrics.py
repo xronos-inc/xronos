@@ -18,6 +18,15 @@ class HelloNested(xronos.Reactor):
     def __init__(self) -> None:
         super().__init__()
         self.add_attributes({"nested_attr": "nested_value"})
+        self.add_attribute("dynamic_attr", "dynamic_value")
+        self.add_attribute("attr0", "attr0_value2")
+        # attributes in ancestor reactors can be overridden in the current reactor
+        self.add_attribute("hello_reactor_attr", "hello_reactor_value2")
+        # attributes in the current reactor cannot be added again
+        with pytest.raises(KeyError):
+            self.add_attribute("nested_attr", "nested_attr2")
+        with pytest.raises(KeyError):
+            self.add_attribute("dynamic_attr", "dynamic_attr2")
 
     @xronos.reaction
     def hello(self, ctx: xronos.ReactionContext) -> Callable[[], None]:
@@ -25,16 +34,7 @@ class HelloNested(xronos.Reactor):
         hello_metric_writable = ctx.add_effect(self.hello_metric)
 
         def handler() -> None:
-            self.add_attribute("dynamic_attr", "dynamic_value")
-            self.add_attribute("attr0", "attr0_value2")
             hello_metric_writable.record(41.93)
-            # attributes in ancestor reactors can be overridden in the current reactor
-            self.add_attribute("hello_reactor_attr", "hello_reactor_value2")
-            # attributes in the current reactor cannot be added again
-            with pytest.raises(KeyError):
-                self.add_attribute("nested_attr", "nested_attr2")
-            with pytest.raises(KeyError):
-                self.add_attribute("dynamic_attr", "dynamic_attr2")
             print(f"{self.fqn} says hello!")
 
         return handler

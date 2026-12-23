@@ -30,7 +30,8 @@ public:
     util::assert_(res.second);
   }
 
-  [[nodiscard]] auto all_locations() const noexcept -> auto { return std::views::all(source_locations_); }
+  [[nodiscard]] auto all_locations() const& noexcept -> auto { return std::views::all(source_locations_); }
+  [[nodiscard]] auto all_locations() const&& -> auto = delete;
 
 private:
   std::unordered_map<std::uint64_t, SourceLocation> source_locations_{};

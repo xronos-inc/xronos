@@ -32,6 +32,7 @@ inline void assert_(bool condition, std::string_view message = "",
       } else {
         log::error(location) << failed << ' ' << message;
       }
+      // codeql::misra_deviation_next_line(xronos-termination-without-caller-to-report-to)
       std::abort();
     }
   }

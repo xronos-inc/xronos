@@ -21,6 +21,7 @@ namespace detail {
 
 inline auto register_startup(std::string_view name, const ReactorContext& context) -> std::uint64_t {
   return register_with_location(context, [&]() -> std::uint64_t {
+    // codeql::misra_deviation_next_line(xronos-allocation-sized-by-application)
     return get_backend(context).register_startup(std::string{name}, ContextAccess::get_parent_uid(context));
   });
 }

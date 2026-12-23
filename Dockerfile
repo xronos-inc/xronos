@@ -1,6 +1,6 @@
-FROM node:24.22.1-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea AS node
+FROM node:24.24.0-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS node
 
-FROM ubuntu:jammy-20260930@sha256:0a9887931b0e38af2e3487ed39e29436b0535c4f3f52e57745baaf79d1898956 AS base
+FROM ubuntu:noble-20261120.1@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 AS base
 WORKDIR /xronos
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -21,10 +21,6 @@ RUN apt-get install -y -q --no-install-recommends \
         software-properties-common \
         wget
 
-# add kitware ppa for cmake
-RUN wget -qO- https://apt.kitware.com/keys/kitware-archive-latest.asc | gpg --dearmor - > /usr/share/keyrings/kitware-archive-keyring.gpg
-RUN echo "deb [signed-by=/usr/share/keyrings/kitware-archive-keyring.gpg] https://apt.kitware.com/ubuntu/ $(lsb_release -cs) main" > /etc/apt/sources.list.d/kitware.list
-
 # add ppa for clang tools
 RUN wget -qO- https://apt.llvm.org/llvm.sh | bash -s -- ${clang_tools_version}
 
@@ -36,12 +32,13 @@ RUN echo "deb [signed-by=/etc/apt/trusted.gpg.d/deadsnakes-ppa.gpg] http://ppa.l
 # install all packages
 RUN apt-get update -qq && apt-get install -y -q --no-install-recommends \
         build-essential \
-        cmake=3.28.6-0kitware1ubuntu22.04.1 \
-        cmake-data=3.28.6-0kitware1ubuntu22.04.1 \
+        cmake \
         clang-format-${clang_tools_version} \
         clang-tidy-${clang_tools_version} \
         dpkg-dev \
         file \
+        g++-12 \
+        gcc-12 \
         git \
         global \
         gnupg \
@@ -63,6 +60,23 @@ RUN set -e; for v in 3.13 3.14 3.15; do \
         rm -rf /usr/include/python${v}t; \
         cp -r /usr/include/python${v} /usr/include/python${v}t; \
         mv ./pyconfig.h /usr/include/python${v}t/pyconfig.h; \
+    done
+
+# Our code must build with GCC 12, the GCC that QNX provides. Ubuntu 24.04's
+# default GCC 13 stays installed, because build-essential and the clang packages
+# depend on it.
+RUN update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-12 100 \
+        --slave /usr/bin/g++ g++ /usr/bin/g++-12 \
+        --slave /usr/bin/gcov gcov /usr/bin/gcov-12 \
+        --slave /usr/bin/gcc-ar gcc-ar /usr/bin/gcc-ar-12 \
+        --slave /usr/bin/gcc-nm gcc-nm /usr/bin/gcc-nm-12 \
+        --slave /usr/bin/gcc-ranlib gcc-ranlib /usr/bin/gcc-ranlib-12
+# GCC 13 keeps its target-prefixed names such as x86_64-linux-gnu-g++. Python's
+# sysconfig names them, and scikit-build-core uses them unless CC and CXX are set.
+ENV CC=gcc CXX=g++
+RUN set -e; for c in gcc g++ cc c++ "$CC" "$CXX"; do \
+        v=$($c -dumpversion); \
+        if [ "${v%%.*}" != 12 ]; then echo "error: $c is version $v, not 12" >&2; exit 1; fi; \
     done
 
 RUN update-alternatives --install /usr/bin/clang clang /usr/bin/clang-${clang_tools_version} 100
@@ -94,9 +108,9 @@ ENV MYPY_CACHE_DIR=/dev/null
 
 
 FROM scratch AS configs
-COPY .clang-tidy .clang-format dev-requirements.txt /
+COPY .clang-tidy .clang-format dev-requirements.txt scripts/check-binaries.sh /
 
-FROM hashicorp/terraform:1.17.0@sha256:4d1b496a256f2989bccdb04b9104a4ede97234b10fba90259e173e905ec4fb58 AS check-format
+FROM hashicorp/terraform:1.17.3@sha256:6d6999dfef9c3b8c2e2b34bd13cd8c5f856b17565933d505c62add4893891a0f AS check-format
 WORKDIR /xronos
 # Need to rename the file because terraform fmt errors out for .hcl (without tftest)
 COPY docker-bake.hcl docker-bake.tftest.hcl

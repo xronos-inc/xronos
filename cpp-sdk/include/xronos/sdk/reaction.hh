@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <type_traits>
@@ -27,7 +28,7 @@
 #include "xronos/sdk/physical_event.hh"
 #include "xronos/sdk/port.hh"
 #include "xronos/sdk/programmable_timer.hh"
-#include "xronos/sdk/reactor.hh"
+#include "xronos/sdk/reaction_properties.hh"
 #include "xronos/sdk/shutdown.hh"
 #include "xronos/sdk/startup.hh"
 #include "xronos/sdk/time.hh"
@@ -244,7 +245,8 @@ private:
   class HandlerImpl final : public abi::ReactionHandler {
   public:
     explicit HandlerImpl(BaseReaction& reaction)
-        : reaction_{reaction} {}
+        : abi::ReactionHandler{}
+        , reaction_{reaction} {}
 
     void invoke() final { reaction_.get().handler(); }
 
@@ -253,7 +255,7 @@ private:
   };
 
   class UntypedTrigger {
-  protected:
+  public:
     UntypedTrigger(std::uint64_t trigger_uid, const ReactionContext& context)
         : trigger_uid_{trigger_uid}
         , reaction_uid_{context.reaction_instance().uid()}
@@ -292,7 +294,7 @@ private:
   };
 
   class UntypedPortEffect {
-  protected:
+  public:
     UntypedPortEffect(std::uint64_t effect_uid, const ReactionContext& context)
         : effect_uid_{effect_uid}
         , reaction_uid_{context.reaction_instance().uid()}
@@ -330,11 +332,9 @@ private:
     std::reference_wrapper<const detail::ProgramContext> program_context_;
 
     mutable abi::SettableEffect* impl_{nullptr};
-    [[nodiscard]] auto get_impl() noexcept -> abi::SettableEffect* {
-      // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
-      return const_cast<abi::SettableEffect*>(std::as_const(*this).get_impl());
-    }
-    [[nodiscard]] auto get_impl() const noexcept -> const abi::SettableEffect* {
+    [[nodiscard]] auto get_impl() noexcept -> abi::SettableEffect* { return lookup_impl(); }
+    [[nodiscard]] auto get_impl() const noexcept -> const abi::SettableEffect* { return lookup_impl(); }
+    [[nodiscard]] auto lookup_impl() const noexcept -> abi::SettableEffect* {
       if (impl_ == nullptr) {
         // Null until the run is prepared (see abi::RuntimeBackend).
         impl_ = program_context_.get().runtime_backend().get_settable_effect(reaction_uid_, effect_uid_);
@@ -344,7 +344,7 @@ private:
   };
 
   class UntypedProgrammableTimerEffect {
-  protected:
+  public:
     UntypedProgrammableTimerEffect(std::uint64_t effect_uid, const ReactionContext& context)
         : effect_uid_{effect_uid}
         , reaction_uid_{context.reaction_instance().uid()}
@@ -383,7 +383,7 @@ protected:
    *
    * @returns This reaction's context.
    */
-  [[nodiscard]] auto context() noexcept -> auto { return ReactionContext{*this}; };
+  [[nodiscard]] auto context() noexcept -> auto { return ReactionContext{*this}; }
 
   /**
    * A reaction's trigger, declared on an event source.
@@ -394,7 +394,7 @@ protected:
    * @tparam T The value type associated with events received on the triggering
    * event source.
    */
-  template <class T> class Trigger : public UntypedTrigger {
+  template <class T> class Trigger final {
   public:
     /**
      * Constructor.
@@ -409,35 +409,35 @@ protected:
      */
     template <template <class> class Serializer>
     Trigger(const InputPort<T, Serializer>& trigger, const ReactionContext& context)
-        : UntypedTrigger{trigger.uid(), context} {}
+        : untyped_{trigger.uid(), context} {}
 
     /** @overload */
     template <template <class> class Serializer>
     Trigger(const OutputPort<T, Serializer>& trigger, const ReactionContext& context)
-        : UntypedTrigger{trigger.uid(), context} {}
+        : untyped_{trigger.uid(), context} {}
 
     /** @overload */
     Trigger(const PhysicalEvent<T>& trigger, const ReactionContext& context)
-        : UntypedTrigger{trigger.uid(), context} {}
+        : untyped_{trigger.uid(), context} {}
 
     /** @overload */
     Trigger(const ProgrammableTimer<T>& trigger, const ReactionContext& context)
-        : UntypedTrigger{trigger.uid(), context} {}
+        : untyped_{trigger.uid(), context} {}
 
     /** @overload */
     Trigger(const PeriodicTimer& trigger, const ReactionContext& context)
       requires(std::is_same_v<T, void>)
-        : UntypedTrigger{trigger.uid(), context} {}
+        : untyped_{trigger.uid(), context} {}
 
     /** @overload */
     Trigger(const Startup& trigger, const ReactionContext& context)
       requires(std::is_same_v<T, void>)
-        : UntypedTrigger{trigger.uid(), context} {}
+        : untyped_{trigger.uid(), context} {}
 
     /** @overload */
     Trigger(const Shutdown& trigger, const ReactionContext& context)
       requires(std::is_same_v<T, void>)
-        : UntypedTrigger{trigger.uid(), context} {}
+        : untyped_{trigger.uid(), context} {}
 
     /**
      * Get a view of the current event's value.
@@ -450,7 +450,7 @@ protected:
     [[nodiscard]] auto get() const noexcept -> ValueView<T>
       requires(!std::is_same_v<T, void>)
     {
-      return detail::ValueAccess::view<T>(UntypedTrigger::get());
+      return detail::ValueAccess::view<T>(untyped_.get());
     }
 
     /**
@@ -458,7 +458,10 @@ protected:
      *
      * @returns `true` if an event is present, `false` otherwise.
      */
-    [[nodiscard]] auto is_present() const noexcept -> bool { return UntypedTrigger::is_present(); }
+    [[nodiscard]] auto is_present() const noexcept -> bool { return untyped_.is_present(); }
+
+  private:
+    UntypedTrigger untyped_;
   };
 
   /**
@@ -470,7 +473,7 @@ protected:
    * @tparam T The value type associated with the port.
    * @ingroup effects
    */
-  template <class T> class PortEffect : public UntypedPortEffect {
+  template <class T> class PortEffect final {
   public:
     /**
      * Constructor.
@@ -481,12 +484,12 @@ protected:
      */
     template <template <class> class Serializer>
     PortEffect(InputPort<T, Serializer>& port, const ReactionContext& context)
-        : UntypedPortEffect{port.uid(), context} {}
+        : untyped_{port.uid(), context} {}
 
     /** @overload */
     template <template <class> class Serializer>
     PortEffect(OutputPort<T, Serializer>& port, const ReactionContext& context)
-        : UntypedPortEffect{port.uid(), context} {}
+        : untyped_{port.uid(), context} {}
 
     /**
      * Write a value to the port, sending a message to connected ports.
@@ -504,7 +507,7 @@ protected:
     void set(const U& value)
       requires(!std::is_same_v<U, void> && std::is_same_v<T, U>)
     {
-      UntypedPortEffect::set(xronos::value::make<T>(value));
+      untyped_.set(xronos::value::make<T>(value));
     }
     /**
      * @overload
@@ -515,7 +518,7 @@ protected:
     void set(U&& value)
       requires(!std::is_same_v<U, void> && std::is_same_v<T, U>)
     {
-      UntypedPortEffect::set(xronos::value::make<T>(std::forward<U>(value)));
+      untyped_.set(xronos::value::make<T>(std::forward<U>(value)));
     }
     /**
      * @overload
@@ -528,7 +531,7 @@ protected:
     {
       assert(value != nullptr && "an empty Value must not be sent");
       if (value != nullptr) {
-        UntypedPortEffect::set(abi::AnyValue{detail::ValueAccess::unwrap(value)});
+        untyped_.set(abi::AnyValue{detail::ValueAccess::unwrap(value)});
       }
     }
     /**
@@ -546,7 +549,7 @@ protected:
       // obtained from an absent trigger refers to an *empty* value, so the
       // pointer is non-null but nothing must be sent.
       if (view != nullptr) {
-        UntypedPortEffect::set(abi::AnyValue{*detail::ValueAccess::unwrap(view)});
+        untyped_.set(abi::AnyValue{*detail::ValueAccess::unwrap(view)});
       }
     }
 
@@ -559,7 +562,7 @@ protected:
     void set()
       requires(std::is_same_v<T, void>)
     {
-      UntypedPortEffect::set(xronos::value::make<abi::Void>());
+      untyped_.set(xronos::value::make<abi::Void>());
     }
 
     // Disambiguate set(0) by explicitly deleting set(nullptr_t)
@@ -579,7 +582,7 @@ protected:
     [[nodiscard]] auto get() const noexcept -> ValueView<T>
       requires(!std::is_same_v<T, void>)
     {
-      return detail::ValueAccess::view<T>(UntypedPortEffect::get());
+      return detail::ValueAccess::view<T>(untyped_.get());
     }
 
     /**
@@ -587,7 +590,10 @@ protected:
      *
      * @returns `true` if an event is present, `false` otherwise.
      */
-    [[nodiscard]] auto is_present() const noexcept -> bool { return UntypedPortEffect::is_present(); }
+    [[nodiscard]] auto is_present() const noexcept -> bool { return untyped_.is_present(); }
+
+  private:
+    UntypedPortEffect untyped_;
   };
 
   /**
@@ -598,7 +604,7 @@ protected:
    * @tparam T The value type associated with the programmable timer.
    * @ingroup effects
    */
-  template <class T> class ProgrammableTimerEffect : public UntypedProgrammableTimerEffect {
+  template <class T> class ProgrammableTimerEffect final {
   public:
     /**
      * Constructor.
@@ -609,7 +615,7 @@ protected:
      * Can be obtained using context().
      */
     ProgrammableTimerEffect(ProgrammableTimer<T>& timer, const ReactionContext& context)
-        : UntypedProgrammableTimerEffect{timer.uid(), context} {}
+        : untyped_{timer.uid(), context} {}
 
     /**
      * Schedule a future event.
@@ -626,7 +632,7 @@ protected:
     void schedule(const U& value, Duration delay = Duration::zero())
       requires(!std::is_same_v<U, void> && std::is_same_v<T, U>)
     {
-      UntypedProgrammableTimerEffect::schedule(xronos::value::make<T>(value), delay);
+      untyped_.schedule(xronos::value::make<T>(value), delay);
     }
     /**
      * @overload
@@ -637,7 +643,7 @@ protected:
     void schedule(U&& value, Duration delay = Duration::zero())
       requires(!std::is_same_v<U, void> && std::is_same_v<T, U>)
     {
-      UntypedProgrammableTimerEffect::schedule(xronos::value::make<T>(std::forward<U>(value)), delay);
+      untyped_.schedule(xronos::value::make<T>(std::forward<U>(value)), delay);
     }
     /**
      * @overload
@@ -651,7 +657,7 @@ protected:
     {
       assert(value != nullptr && "an empty Value must not be scheduled");
       if (value != nullptr) {
-        UntypedProgrammableTimerEffect::schedule(abi::AnyValue{detail::ValueAccess::unwrap(value)}, delay);
+        untyped_.schedule(abi::AnyValue{detail::ValueAccess::unwrap(value)}, delay);
       }
     }
     /**
@@ -669,7 +675,7 @@ protected:
       // obtained from an absent trigger refers to an *empty* value, so the
       // pointer is non-null but nothing must be scheduled.
       if (view != nullptr) {
-        UntypedProgrammableTimerEffect::schedule(abi::AnyValue{*detail::ValueAccess::unwrap(view)}, delay);
+        untyped_.schedule(abi::AnyValue{*detail::ValueAccess::unwrap(view)}, delay);
       }
     }
 
@@ -682,7 +688,7 @@ protected:
     void schedule(Duration delay = Duration::zero())
       requires(std::is_same_v<T, void>)
     {
-      UntypedProgrammableTimerEffect::schedule(xronos::value::make<abi::Void>(), delay);
+      untyped_.schedule(xronos::value::make<abi::Void>(), delay);
     }
 
     // Disambiguate schedule(0) by explicitly deleting schedule(nullptr_t)
@@ -690,6 +696,9 @@ protected:
     void schedule(V, Duration delay = Duration::zero())
       requires(std::is_same_v<V, std::nullptr_t>)
     = delete;
+
+  private:
+    UntypedProgrammableTimerEffect untyped_;
   };
 
   /**
@@ -699,7 +708,7 @@ protected:
    *
    * @ingroup effects
    */
-  class MetricEffect {
+  class MetricEffect final {
   public:
     /**
      * Constructor.
@@ -744,7 +753,7 @@ protected:
    *
    * @ingroup effects
    */
-  class ShutdownEffect {
+  class ShutdownEffect final {
   public:
     /**
      * Constructor.
@@ -753,6 +762,7 @@ protected:
      * @param context The context of the reaction the effect is declared for.
      * Can be obtained using context().
      */
+    // codeql::misra_deviation_next_line(xronos-effect-takes-mutable-target)
     ShutdownEffect(Shutdown& shutdown, const ReactionContext& context)
         : effect_uid_{shutdown.uid()}
         , reaction_uid_{context.reaction_instance().uid()}
@@ -818,6 +828,8 @@ private:
  * containing reactor and all its state and elements.
  *
  * @tparam R Type of the containing reactor. This must be a subclass of Reactor.
+ *
+ * @see Reactor::add_reaction()
  */
 template <class R> class Reaction : public BaseReaction {
 public:
@@ -826,7 +838,7 @@ public:
    */
   explicit Reaction(const ReactionProperties& properties)
       : BaseReaction(properties)
-      , self_(dynamic_cast<R&>(properties.container())) {}
+      , self_(properties.container_as<R>()) {}
 
 protected:
   /**
@@ -839,7 +851,7 @@ protected:
    *
    * @returns A reference to the containing reactor.
    */
-  [[nodiscard]] auto self() noexcept -> R& { return self_; }
+  [[nodiscard]] auto self() & noexcept -> R& { return self_; }
 
 private:
   std::reference_wrapper<R> self_;
@@ -850,16 +862,15 @@ inline auto BaseReaction::register_reaction(const ReactionProperties& properties
   return detail::register_with_location(context, [&]() -> std::uint64_t {
     auto& backend = detail::get_backend(context);
     auto parent = detail::ContextAccess::get_parent_uid(properties.context_);
-    // Ownership of the handler transfers to the implementation on the
-    // register call (including when it throws).
-    // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
-    auto* handler = new HandlerImpl{*self};
+    // codeql::misra_deviation_begin(xronos-allocation-sized-by-application)
+    auto handler = std::make_unique<HandlerImpl>(*self);
     const std::string name{properties.name_};
+    // codeql::misra_deviation_end(xronos-allocation-sized-by-application)
     if (properties.deadline_.has_value()) {
-      return backend.register_reaction_with_deadline(name, parent, handler, properties.position_,
+      return backend.register_reaction_with_deadline(name, parent, std::move(handler), properties.position_,
                                                      *properties.deadline_);
     }
-    return backend.register_reaction(name, parent, handler, properties.position_);
+    return backend.register_reaction(name, parent, std::move(handler), properties.position_);
   });
 }
 

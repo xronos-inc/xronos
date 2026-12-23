@@ -3,7 +3,9 @@
 
 #include "xronos/validator/checks.hh"
 
+#include <ranges>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -39,6 +41,7 @@ void check_marks(core::ElementID port_uid, bool crossing_open, const OutgoingCon
     const auto& to_fqn = model.element_registry.get(connection->to_uid).fqn;
     switch (connection->crossing) {
     case core::BoundaryCrossing::None: {
+      // codeql::misra_deviation_next_line(xronos-recursion-bounded-by-application-structure)
       check_marks(connection->to_uid, crossing_open, outgoing, model, visited, error_messages);
       break;
     }
@@ -49,6 +52,7 @@ void check_marks(core::ElementID port_uid, bool crossing_open, const OutgoingCon
                         "crossing is already open on the path to it.",
                         from_fqn, to_fqn));
       }
+      // codeql::misra_deviation_next_line(xronos-recursion-bounded-by-application-structure)
       check_marks(connection->to_uid, true, outgoing, model, visited, error_messages);
       break;
     }
@@ -59,6 +63,7 @@ void check_marks(core::ElementID port_uid, bool crossing_open, const OutgoingCon
                         "crossing is open on the path to it.",
                         from_fqn, to_fqn));
       }
+      // codeql::misra_deviation_next_line(xronos-recursion-bounded-by-application-structure)
       check_marks(connection->to_uid, false, outgoing, model, visited, error_messages);
       break;
     }
@@ -69,6 +74,7 @@ void check_marks(core::ElementID port_uid, bool crossing_open, const OutgoingCon
                         "is already open on the path to it.",
                         from_fqn, to_fqn));
       }
+      // codeql::misra_deviation_next_line(xronos-recursion-bounded-by-application-structure)
       check_marks(connection->to_uid, false, outgoing, model, visited, error_messages);
       break;
     }
@@ -95,13 +101,13 @@ auto check_boundary_crossing_structure(const core::ReactorModel& model)
   std::unordered_set<core::ElementID> written_ports;
   for (const auto& reaction : model.element_registry.elements_of_type<core::ReactionTag>()) {
     for (auto effect : model.reaction_dependency_registry.get_effects(reaction.uid)) {
-      written_ports.insert(effect);
+      std::ignore = written_ports.insert(effect);
     }
   }
 
   std::vector<std::string> error_messages;
   std::unordered_set<core::ElementID> visited;
-  for (const auto& [from_uid, connections] : outgoing) {
+  for (const auto from_uid : std::views::keys(outgoing)) {
     if (model.connection_graph.has_incoming_connection(from_uid)) {
       continue;
     }
@@ -112,7 +118,7 @@ auto check_boundary_crossing_structure(const core::ReactorModel& model)
   }
 
   if (!error_messages.empty()) {
-    return nonstd::unexpected{std::move(error_messages)};
+    return nonstd::make_unexpected(std::move(error_messages));
   }
 
   return {};

@@ -8,6 +8,8 @@
 #include <functional>
 #include <iterator>
 #include <optional>
+#include <ranges>
+#include <tuple>
 #include <unordered_map>
 #include <vector>
 
@@ -17,13 +19,12 @@
 namespace xronos::core {
 
 auto ConnectionGraph::add_connection(const ConnectionProperties& properties) noexcept -> bool {
-  auto [_, res] = connections_.try_emplace(properties.to_uid, properties);
-  return res;
+  return connections_.try_emplace(properties.to_uid, properties).second;
 }
 
 auto ConnectionGraph::get_sending_uid(ElementID uid) const noexcept -> std::optional<ElementID> {
   if (auto properties = get_incoming_connection(uid); properties.has_value()) {
-    return properties.value().get().from_uid;
+    return properties->get().from_uid;
   }
 
   return std::nullopt;
@@ -88,6 +89,7 @@ auto find_or_create_serialization(ConnectionSegment& segment, ElementID serializ
     return candidate.serialize_uid == serialize_uid;
   });
   if (serialization == segment.serializations.end()) {
+    // codeql::misra_deviation_next_line(xronos-allocation-sized-by-application)
     segment.serializations.push_back(ConnectionSerialization{.serialize_uid = serialize_uid, .deserializations = {}});
     serialization = std::prev(segment.serializations.end());
   }
@@ -117,12 +119,16 @@ void collect_receiving_ports(ElementID port_uid, std::optional<Duration> accumul
         crossing = BoundaryCrossing::None;
       } else if (crossing == BoundaryCrossing::Complete) {
         crossing = BoundaryCrossing::Deserializing;
+      } else {
+        // A `None` or `Deserializing` connection inside an open crossing
+        // keeps its mark.
       }
     }
 
     switch (crossing) {
     case BoundaryCrossing::None: {
       segment.receiving_ports.push_back(ReceivingPort{.port_uid = connection->to_uid, .delay = delay});
+      // codeql::misra_deviation_next_line(xronos-recursion-bounded-by-application-structure)
       collect_receiving_ports(connection->to_uid, delay, segment, open_serialization, outgoing);
       break;
     }
@@ -132,6 +138,7 @@ void collect_receiving_ports(ElementID port_uid, std::optional<Duration> accumul
       // mid-chain port.
       segment.receiving_ports.push_back(ReceivingPort{.port_uid = connection->to_uid, .delay = delay});
       auto& serialization = find_or_create_serialization(segment, connection->from_uid);
+      // codeql::misra_deviation_next_line(xronos-recursion-bounded-by-application-structure)
       collect_receiving_ports(connection->to_uid, delay, segment, &serialization, outgoing);
       break;
     }
@@ -139,17 +146,23 @@ void collect_receiving_ports(ElementID port_uid, std::optional<Duration> accumul
       if (open_serialization == nullptr) {
         break;
       }
+      // codeql::misra_deviation_begin(xronos-allocation-sized-by-application)
       auto& deserialization = open_serialization->deserializations.emplace_back(
           ConnectionDeserialization{.deserialize_uid = connection->to_uid, .segment = {}});
+      // codeql::misra_deviation_end(xronos-allocation-sized-by-application)
       deserialization.segment.receiving_ports.push_back(ReceivingPort{.port_uid = connection->to_uid, .delay = delay});
+      // codeql::misra_deviation_next_line(xronos-recursion-bounded-by-application-structure)
       collect_receiving_ports(connection->to_uid, delay, deserialization.segment, nullptr, outgoing);
       break;
     }
     case BoundaryCrossing::Complete: {
       auto& serialization = find_or_create_serialization(segment, connection->from_uid);
+      // codeql::misra_deviation_begin(xronos-allocation-sized-by-application)
       auto& deserialization = serialization.deserializations.emplace_back(
           ConnectionDeserialization{.deserialize_uid = connection->to_uid, .segment = {}});
+      // codeql::misra_deviation_end(xronos-allocation-sized-by-application)
       deserialization.segment.receiving_ports.push_back(ReceivingPort{.port_uid = connection->to_uid, .delay = delay});
+      // codeql::misra_deviation_next_line(xronos-recursion-bounded-by-application-structure)
       collect_receiving_ports(connection->to_uid, delay, deserialization.segment, nullptr, outgoing);
       break;
     }
@@ -163,10 +176,12 @@ void collect_receiving_ports(ElementID port_uid, std::optional<Duration> accumul
 // the consumers of connection trees rely on every remaining crossing having
 // at least one deserializing port.
 void prune_serializations_without_deserialization(ConnectionSegment& segment) {
-  std::erase_if(segment.serializations,
-                [](const ConnectionSerialization& serialization) { return serialization.deserializations.empty(); });
+  std::ignore = std::erase_if(segment.serializations, [](const ConnectionSerialization& serialization) {
+    return serialization.deserializations.empty();
+  });
   for (auto& serialization : segment.serializations) {
     for (auto& deserialization : serialization.deserializations) {
+      // codeql::misra_deviation_next_line(xronos-recursion-bounded-by-application-structure)
       prune_serializations_without_deserialization(deserialization.segment);
     }
   }
@@ -174,14 +189,15 @@ void prune_serializations_without_deserialization(ConnectionSegment& segment) {
 
 } // namespace
 
+// codeql::misra_deviation_begin(xronos-allocation-sized-by-application)
 auto ConnectionGraph::compute_connection_trees() const -> std::vector<ConnectionTree> {
   OutgoingConnections outgoing;
-  for (const auto& [to_uid, properties] : connections_) {
+  for (const auto& properties : std::views::values(connections_)) {
     outgoing[properties.from_uid].push_back(&properties);
   }
 
   std::vector<ConnectionTree> trees;
-  for (const auto& [from_uid, connections] : outgoing) {
+  for (const auto from_uid : std::views::keys(outgoing)) {
     if (has_incoming_connection(from_uid)) {
       continue;
     }
@@ -192,5 +208,6 @@ auto ConnectionGraph::compute_connection_trees() const -> std::vector<Connection
 
   return trees;
 }
+// codeql::misra_deviation_end(xronos-allocation-sized-by-application)
 
 } // namespace xronos::core

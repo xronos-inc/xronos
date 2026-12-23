@@ -161,7 +161,8 @@ public:
    * The pointer remains valid for as long as any `Value` sharing the same
    * storage is alive.
    */
-  [[nodiscard]] auto get() const noexcept -> const T* { return xronos::value::get_if<T>(value_); }
+  [[nodiscard]] auto get() const& noexcept -> const T* { return xronos::value::get_if<T>(value_); }
+  [[nodiscard]] auto get() const&& -> const T* = delete;
 
   /**
    * Check whether this `Value` holds a value.
@@ -180,11 +181,12 @@ public:
    * The behavior is undefined if this `Value` is empty (asserted in debug
    * builds).
    */
-  auto operator*() const noexcept -> const T& {
+  auto operator*() const& noexcept -> const T& {
     const T* payload = get();
     assert(payload != nullptr && "dereferenced an empty Value");
     return *payload;
   }
+  auto operator*() const&& -> const T& = delete;
 
   /**
    * Access members of the held value.
@@ -192,11 +194,12 @@ public:
    * The behavior is undefined if this `Value` is empty (asserted in debug
    * builds).
    */
-  auto operator->() const noexcept -> const T* {
+  auto operator->() const& noexcept -> const T* {
     const T* payload = get();
     assert(payload != nullptr && "dereferenced an empty Value");
     return payload;
   }
+  auto operator->() const&& -> const T* = delete;
 
 private:
   explicit Value(abi::AnyValue&& value) noexcept
@@ -247,8 +250,8 @@ public:
   // returned from get() initialize locals via guaranteed copy elision.
   ValueView(const ValueView&) = delete;
   ValueView(ValueView&&) = delete;
-  auto operator=(const ValueView&) -> ValueView& = delete;
-  auto operator=(ValueView&&) -> ValueView& = delete;
+  auto operator=(const ValueView&) & -> ValueView& = delete;
+  auto operator=(ValueView&&) & -> ValueView& = delete;
   ~ValueView() = default;
 
   /**
@@ -312,7 +315,7 @@ public:
    * is absent.
    */
   [[nodiscard]] auto as_shared_ptr() const -> std::shared_ptr<const T> {
-    return value_ != nullptr ? xronos::value::as_shared_ptr<T>(*value_) : nullptr;
+    return (value_ != nullptr) ? xronos::value::as_shared_ptr<T>(*value_) : nullptr;
   }
 
 private:
@@ -329,7 +332,7 @@ private:
 
 template <class T>
 Value<T>::Value(const ValueView<T>& view)
-    : value_{view.value_ != nullptr ? *view.value_ : abi::AnyValue{}} {}
+    : value_{(view.value_ != nullptr) ? *view.value_ : abi::AnyValue{}} {}
 
 } // namespace xronos::sdk
 

@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 #include "catch2/catch_test_macros.hpp"
@@ -25,42 +26,57 @@ TEST_CASE("Single reactor", "[attribute manager]") {
     REQUIRE(attributes.empty());
   }
 
-  SECTION("Set some attributes individually") {
-    attribute_manager.set_attribute(reactor.uid, "foo", 42);
-    attribute_manager.set_attribute(reactor.uid, "bar", "bar");
+  SECTION("Add some attributes individually") {
+    using telemetry::AddAttributeStatus;
+    REQUIRE(attribute_manager.add_attribute(reactor.uid, "foo", 42) == AddAttributeStatus::Added);
+    REQUIRE(attribute_manager.add_attribute(reactor.uid, "bar", "bar") == AddAttributeStatus::Added);
 
     auto attributes = attribute_manager.get_attributes(reactor.uid, element_registry);
     REQUIRE(attributes.size() == 2);
     REQUIRE(std::get<std::int64_t>(attributes["foo"]) == 42);
     REQUIRE(std::get<std::string>(attributes["bar"]) == "bar");
 
-    SECTION("Set more attributes and overwrite existing ones") {
-      attribute_manager.set_attribute(reactor.uid, "bar", "barrrr");
-      attribute_manager.set_attribute(reactor.uid, "baz", 42.0);
+    SECTION("Adding an existing key keeps the first value") {
+      REQUIRE(attribute_manager.add_attribute(reactor.uid, "bar", "barrrr") == AddAttributeStatus::KeyExists);
+      REQUIRE(attribute_manager.add_attribute(reactor.uid, "baz", 42.0) == AddAttributeStatus::Added);
 
       auto attributes = attribute_manager.get_attributes(reactor.uid, element_registry);
       REQUIRE(attributes.size() == 3);
       REQUIRE(std::get<std::int64_t>(attributes["foo"]) == 42);
-      REQUIRE(std::get<std::string>(attributes["bar"]) == "barrrr");
+      REQUIRE(std::get<std::string>(attributes["bar"]) == "bar");
       REQUIRE(std::get<double>(attributes["baz"]) == 42.0);
+    }
+
+    SECTION("A sealed manager rejects new attributes and keeps the existing ones") {
+      attribute_manager.seal();
+      REQUIRE(attribute_manager.add_attribute(reactor.uid, "baz", 42.0) == AddAttributeStatus::Sealed);
+      REQUIRE(attribute_manager.add_attribute(reactor.uid, "bar", "barrrr") == AddAttributeStatus::Sealed);
+      REQUIRE(attribute_manager.add_attributes(reactor.uid, {{"qux", true}}) == AddAttributeStatus::Sealed);
+
+      auto attributes = attribute_manager.get_attributes(reactor.uid, element_registry);
+      REQUIRE(attributes.size() == 2);
+      REQUIRE(std::get<std::int64_t>(attributes["foo"]) == 42);
+      REQUIRE(std::get<std::string>(attributes["bar"]) == "bar");
     }
   }
 
-  SECTION("Set some attributes using a dict") {
-    attribute_manager.set_attributes(reactor.uid, {{"foo", 42}, {"bar", "bar"}});
+  SECTION("Add some attributes using a dict") {
+    using telemetry::AddAttributeStatus;
+    REQUIRE(attribute_manager.add_attributes(reactor.uid, {{"foo", 42}, {"bar", "bar"}}) == AddAttributeStatus::Added);
 
     auto attributes = attribute_manager.get_attributes(reactor.uid, element_registry);
     REQUIRE(attributes.size() == 2);
     REQUIRE(std::get<std::int64_t>(attributes["foo"]) == 42);
     REQUIRE(std::get<std::string>(attributes["bar"]) == "bar");
 
-    SECTION("Set more attributes and overwrite existing ones") {
-      attribute_manager.set_attributes(reactor.uid, {{"bar", "barrrr"}, {"baz", 42.0}});
+    SECTION("A dict with an existing key adds the new keys and keeps the first value") {
+      REQUIRE(attribute_manager.add_attributes(reactor.uid, {{"bar", "barrrr"}, {"baz", 42.0}}) ==
+              AddAttributeStatus::KeyExists);
 
       auto attributes = attribute_manager.get_attributes(reactor.uid, element_registry);
       REQUIRE(attributes.size() == 3);
       REQUIRE(std::get<std::int64_t>(attributes["foo"]) == 42);
-      REQUIRE(std::get<std::string>(attributes["bar"]) == "barrrr");
+      REQUIRE(std::get<std::string>(attributes["bar"]) == "bar");
       REQUIRE(std::get<double>(attributes["baz"]) == 42.0);
     }
   }
@@ -92,7 +108,7 @@ TEST_CASE("Hierarchy", "[attribute manager]") {
   }
 
   SECTION("All elements inherit attributes from the top level") {
-    attribute_manager.set_attribute(top.uid, "foo", 42);
+    REQUIRE(attribute_manager.add_attribute(top.uid, "foo", 42) == telemetry::AddAttributeStatus::Added);
     for (auto uid : uids) {
       auto attributes = attribute_manager.get_attributes(uid, element_registry);
       REQUIRE(attributes.size() == 1);
@@ -100,8 +116,8 @@ TEST_CASE("Hierarchy", "[attribute manager]") {
     }
 
     SECTION("Nested elements may define additional attributes") {
-      attribute_manager.set_attribute(nested1.uid, "bar", "one");
-      attribute_manager.set_attribute(nested2.uid, "bar", "two");
+      REQUIRE(attribute_manager.add_attribute(nested1.uid, "bar", "one") == telemetry::AddAttributeStatus::Added);
+      REQUIRE(attribute_manager.add_attribute(nested2.uid, "bar", "two") == telemetry::AddAttributeStatus::Added);
 
       auto top_attributes = attribute_manager.get_attributes(top.uid, element_registry);
       REQUIRE(top_attributes.size() == 1);
@@ -118,10 +134,10 @@ TEST_CASE("Hierarchy", "[attribute manager]") {
         REQUIRE(std::get<std::string>(attributes["bar"]) == "two");
       }
 
-      SECTION("Nested elements may overwrite their container's attributes") {
-        attribute_manager.set_attribute(timer1.uid, "bar", "timer");
-        attribute_manager.set_attribute(timer2.uid, "bar", "timer");
-        attribute_manager.set_attribute(nested1.uid, "foo", 1);
+      SECTION("Nested elements may override their container's attributes") {
+        REQUIRE(attribute_manager.add_attribute(timer1.uid, "bar", "timer") == telemetry::AddAttributeStatus::Added);
+        REQUIRE(attribute_manager.add_attribute(timer2.uid, "bar", "timer") == telemetry::AddAttributeStatus::Added);
+        REQUIRE(attribute_manager.add_attribute(nested1.uid, "foo", 1) == telemetry::AddAttributeStatus::Added);
 
         SECTION("Check that top is unmodified") {
           auto attributes = attribute_manager.get_attributes(top.uid, element_registry);

@@ -7,7 +7,6 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
-#include <tuple>
 #include <unordered_map>
 #include <utility>
 
@@ -25,9 +24,10 @@ namespace xronos::runtime::default_::detail {
 class DefaultTrigger final : public GettableTrigger {
 public:
   DefaultTrigger(std::uint64_t uid, const Scheduler& scheduler)
-      : present_value_{scheduler.get_present_value(uid)} {}
+      : GettableTrigger{}
+      , present_value_{scheduler.get_present_value(uid)} {}
 
-  [[nodiscard]] auto get() const noexcept -> const abi::AnyValue& final { return present_value_.get().get(); }
+  [[nodiscard]] auto get() const& noexcept -> const abi::AnyValue& final { return present_value_.get().get(); }
 
 private:
   std::reference_wrapper<const PresentValue> present_value_;
@@ -36,12 +36,13 @@ private:
 class DefaultSettableEffect final : public SettableEffect {
 public:
   DefaultSettableEffect(std::uint64_t uid, Scheduler& scheduler)
-      : present_value_{scheduler.get_present_value(uid)}
+      : SettableEffect{}
+      , present_value_{scheduler.get_present_value(uid)}
       , scheduler_{scheduler}
       , uid_{uid} {}
 
   void set(abi::AnyValue&& value) noexcept final { scheduler_.get().set_port(uid_, std::move(value)); }
-  [[nodiscard]] auto get() const noexcept -> const abi::AnyValue& final { return present_value_.get().get(); }
+  [[nodiscard]] auto get() const& noexcept -> const abi::AnyValue& final { return present_value_.get().get(); }
 
 private:
   std::reference_wrapper<const PresentValue> present_value_;
@@ -52,7 +53,8 @@ private:
 class DefaultSchedulableEffect final : public SchedulableEffect {
 public:
   DefaultSchedulableEffect(std::uint64_t uid, Scheduler& scheduler)
-      : scheduler_{scheduler}
+      : SchedulableEffect{}
+      , scheduler_{scheduler}
       , uid_{uid} {}
 
   void schedule(abi::AnyValue&& value, core::Duration delay) noexcept final {
@@ -67,10 +69,9 @@ private:
 class DefaultPhysicalEvent final : public PhysicalEvent {
 public:
   DefaultPhysicalEvent(std::uint64_t uid, Scheduler& scheduler)
-      : uid_{uid}
+      : PhysicalEvent{}
+      , uid_{uid}
       , scheduler_{scheduler} {}
-
-  void trigger(abi::AnyValue&& value) noexcept final { std::ignore = try_trigger(std::move(value)); }
 
   [[nodiscard]] auto try_trigger(abi::AnyValue&& value) noexcept -> abi::TriggerStatus final {
     return scheduler_.get().trigger_physical_event(uid_, std::move(value));
@@ -84,9 +85,10 @@ private:
 class DefaultShutdownEffect final : public ShutdownEffect {
 public:
   explicit DefaultShutdownEffect(Scheduler& scheduler)
-      : scheduler_{scheduler} {}
+      : ShutdownEffect{}
+      , scheduler_{scheduler} {}
 
-  void trigger_shutdown() noexcept final { scheduler_.get().trigger_shutdown(); };
+  void trigger_shutdown() noexcept final { scheduler_.get().trigger_shutdown(); }
 
 private:
   std::reference_wrapper<Scheduler> scheduler_;
@@ -95,7 +97,8 @@ private:
 class DefaultTimeAccess final : public TimeAccess {
 public:
   explicit DefaultTimeAccess(const Scheduler& scheduler)
-      : scheduler_{scheduler} {}
+      : TimeAccess{}
+      , scheduler_{scheduler} {}
 
   [[nodiscard]] auto get_timestamp() const noexcept -> core::TimePoint final {
     return scheduler_.get().get_current_tag().timestamp();
@@ -113,28 +116,33 @@ private:
 
 class DefaultRuntimeImpl final : public ProgramHandle {
 public:
+  // codeql::misra_deviation_begin(xronos-allocation-sized-by-application)
   explicit DefaultRuntimeImpl(const ExecutionProperties& properties)
-      : scheduler_{properties, clock_} {}
+      : ProgramHandle{}
+      , scheduler_{properties, clock_} {}
+  // codeql::misra_deviation_end(xronos-allocation-sized-by-application)
   DefaultRuntimeImpl(const DefaultRuntimeImpl&) = delete;
   DefaultRuntimeImpl(DefaultRuntimeImpl&&) = delete;
-  auto operator=(const DefaultRuntimeImpl&) = delete;
-  auto operator=(DefaultRuntimeImpl&&) -> DefaultRuntimeImpl& = delete;
+  auto operator=(const DefaultRuntimeImpl&) & = delete;
+  auto operator=(DefaultRuntimeImpl&&) & -> DefaultRuntimeImpl& = delete;
   ~DefaultRuntimeImpl() final = default;
 
   void initialize(const core::ReactorModel& model);
   void execute() final { scheduler_.execute(); }
   void request_stop() noexcept final { scheduler_.request_stop(); }
 
-  [[nodiscard]] auto get_trigger(std::uint64_t reaction_uid, std::uint64_t trigger_uid) const noexcept
+  [[nodiscard]] auto get_trigger(std::uint64_t reaction_uid, std::uint64_t trigger_uid) const& noexcept
       -> const GettableTrigger* final;
-  [[nodiscard]] auto get_settable_effect(std::uint64_t reaction_uid, std::uint64_t effect_uid) noexcept
+  [[nodiscard]] auto get_trigger(std::uint64_t reaction_uid,
+                                 std::uint64_t trigger_uid) const&& -> const GettableTrigger* = delete;
+  [[nodiscard]] auto get_settable_effect(std::uint64_t reaction_uid, std::uint64_t effect_uid) & noexcept
       -> SettableEffect* final;
-  [[nodiscard]] auto get_schedulable_effect(std::uint64_t reaction_uid, std::uint64_t effect_uid) noexcept
+  [[nodiscard]] auto get_schedulable_effect(std::uint64_t reaction_uid, std::uint64_t effect_uid) & noexcept
       -> SchedulableEffect* final;
-  [[nodiscard]] auto get_shutdown_effect(std::uint64_t reaction_uid, std::uint64_t effect_uid) noexcept
+  [[nodiscard]] auto get_shutdown_effect(std::uint64_t reaction_uid, std::uint64_t effect_uid) & noexcept
       -> ShutdownEffect* final;
-  [[nodiscard]] auto get_physical_event(std::uint64_t physical_event_uid) noexcept -> PhysicalEvent* final;
-  [[nodiscard]] auto get_time_access([[maybe_unused]] std::uint64_t reactor_uid) const noexcept
+  [[nodiscard]] auto get_physical_event(std::uint64_t physical_event_uid) & noexcept -> PhysicalEvent* final;
+  [[nodiscard]] auto get_time_access([[maybe_unused]] std::uint64_t reactor_uid) const& noexcept
       -> const TimeAccess* final {
     // time_access_ reads the scheduler's tags, which hold no valid values
     // before execute() assigns them.
@@ -143,6 +151,7 @@ public:
     }
     return &time_access_;
   }
+  [[nodiscard]] auto get_time_access(std::uint64_t reactor_uid) const&& -> const TimeAccess* = delete;
 
 private:
   std::unique_ptr<RuntimeModel> runtime_model_{nullptr};

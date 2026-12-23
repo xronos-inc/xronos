@@ -35,7 +35,17 @@ struct RuntimeProvider {
    */
   [[nodiscard]] virtual auto version() const noexcept -> std::string_view = 0;
 
+  /** @internal */
+  RuntimeProvider(const RuntimeProvider&) = delete;
+  /** @internal */
+  RuntimeProvider(RuntimeProvider&&) = delete;
+  /** @internal */
+  auto operator=(const RuntimeProvider&) & -> RuntimeProvider& = delete;
+  /** @internal */
+  auto operator=(RuntimeProvider&&) & -> RuntimeProvider& = delete;
+
 protected:
+  RuntimeProvider() = default;
   ~RuntimeProvider() = default;
 };
 

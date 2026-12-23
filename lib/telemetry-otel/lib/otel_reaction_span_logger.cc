@@ -17,21 +17,26 @@
 
 namespace xronos::telemetry::otel {
 
+namespace {
+
 class OtelReactionSpanScope final : public ReactionSpanScope {
   opentelemetry::trace::Scope scope_;
   std::shared_ptr<opentelemetry::trace::Span> span_;
 
 public:
   explicit OtelReactionSpanScope(std::shared_ptr<opentelemetry::trace::Span> span)
-      : scope_(opentelemetry::trace::Tracer::WithActiveSpan(span))
-      , span_(std::move(span)) {};
+      : ReactionSpanScope()
+      , scope_(opentelemetry::trace::Tracer::WithActiveSpan(span))
+      , span_(std::move(span)) {}
   OtelReactionSpanScope(const OtelReactionSpanScope&) = delete;
-  OtelReactionSpanScope(OtelReactionSpanScope&&) = default;
-  auto operator=(const OtelReactionSpanScope&) = delete;
-  auto operator=(OtelReactionSpanScope&&) -> OtelReactionSpanScope& = default;
+  OtelReactionSpanScope(OtelReactionSpanScope&&) = delete;
+  auto operator=(const OtelReactionSpanScope&) & -> OtelReactionSpanScope& = delete;
+  auto operator=(OtelReactionSpanScope&&) & -> OtelReactionSpanScope& = delete;
 
   ~OtelReactionSpanScope() final { span_->End(); }
 };
+
+} // namespace
 
 auto OtelReactionSpanLogger::record_reaction_span(std::uint64_t reaction_uid,
                                                   const runtime::ProgramHandle& program_handle)
@@ -44,6 +49,7 @@ auto OtelReactionSpanLogger::record_reaction_span(std::uint64_t reaction_uid,
   // list here until we set the attributes, as the attribute map only stores a
   // (non-owning) span.
   auto low_cardinality_attributes = get_attribute_names(attributes);
+  // codeql::misra_deviation_begin(xronos-allocation-per-event)
   attributes["xronos.schema.low_cardinality_attributes"] = low_cardinality_attributes;
 
   util::assert_(element.parent_uid.has_value());
@@ -58,6 +64,7 @@ auto OtelReactionSpanLogger::record_reaction_span(std::uint64_t reaction_uid,
   auto tracer = get_tracer();
   auto span = tracer->StartSpan(element.fqn, attributes);
   return std::make_unique<OtelReactionSpanScope>(std::move(span));
+  // codeql::misra_deviation_end(xronos-allocation-per-event)
 }
 
 } // namespace xronos::telemetry::otel

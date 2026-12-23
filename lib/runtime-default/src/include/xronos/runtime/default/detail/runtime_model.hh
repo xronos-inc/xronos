@@ -15,6 +15,7 @@
 
 namespace xronos::runtime::default_::detail {
 
+// codeql::misra_deviation_next_line(xronos-allocation-sized-by-application)
 struct TriggerProperties {
   std::vector<std::uint64_t> triggered_reaction_uids;
 };
@@ -26,6 +27,7 @@ struct TriggerProperties {
 
 struct ResolvedConnectionSerialization;
 
+// codeql::misra_deviation_next_line(xronos-allocation-sized-by-application)
 struct ResolvedConnectionSegment {
   std::vector<core::ReceivingPort> deliveries;
   std::vector<ResolvedConnectionSerialization> serializations;
@@ -37,12 +39,14 @@ struct ResolvedConnectionDeserialization {
   ResolvedConnectionSegment segment;
 };
 
+// codeql::misra_deviation_next_line(xronos-allocation-sized-by-application)
 struct ResolvedConnectionSerialization {
   abi::PortSerializer* serializer{};
   std::uint64_t serialize_uid{};
   std::vector<ResolvedConnectionDeserialization> deserializations;
 };
 
+// codeql::misra_deviation_next_line(xronos-allocation-sized-by-application)
 class RuntimeModel {
 public:
   void init(const core::ReactorModel& model);

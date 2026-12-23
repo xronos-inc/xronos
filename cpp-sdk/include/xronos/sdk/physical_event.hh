@@ -33,7 +33,8 @@ namespace xronos::sdk {
  *
  * - `TriggerStatus::Accepted`: the runtime accepted the event and it is queued for processing.
  * - `TriggerStatus::NotStarted`: the application has not started yet and the event was dropped.
- * - `TriggerStatus::Stopped`: the application has stopped and the event was dropped.
+ * - `TriggerStatus::Stopped`: the application shuts down before it can process the event, and the event was
+ *   dropped.
  * - `TriggerStatus::Unknown`: the implementation reported a status this SDK version does not recognize; the event
  *   was dropped.
  */
@@ -48,6 +49,7 @@ namespace detail {
 
 inline auto register_physical_event(std::string_view name, const ReactorContext& context) -> std::uint64_t {
   return register_with_location(context, [&] {
+    // codeql::misra_deviation_next_line(xronos-allocation-sized-by-application)
     return get_backend(context).register_physical_event(std::string{name}, ContextAccess::get_parent_uid(context));
   });
 }
@@ -73,9 +75,7 @@ public:
     case abi::TriggerStatus::UnknownPhysicalEvent:
       // The uid comes from this element's registration, so the running
       // application resolves it; this status means the SDK or the
-      // implementation broke that invariant. The `void` overload of
-      // `PhysicalEvent::trigger` is noexcept, so there the throw
-      // terminates.
+      // implementation broke that invariant.
       throw std::logic_error{"The implementation resolved no physical event for uid " + std::to_string(uid_) +
                              ", which came from registration."};
     default:
@@ -187,7 +187,7 @@ public:
    * @details Emits an event without an associated value. This is only available if
    * `T` is `void`.
    */
-  [[nodiscard]] auto trigger() noexcept -> TriggerStatus
+  [[nodiscard]] auto trigger() -> TriggerStatus
     requires(std::is_same_v<T, void>)
   {
     return impl_.trigger(xronos::value::make<abi::Void>());

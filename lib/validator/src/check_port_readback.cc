@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <ranges>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <variant>
@@ -55,7 +56,10 @@ auto check_port_readback(const core::ReactorModel& model) -> nonstd::expected<vo
   }
 
   std::vector<std::string> error_messages;
-  for (const auto& port : model.element_registry.elements() | std::views::filter(is_port)) {
+  // Not const: a filter view caches its begin, so only a mutable view is
+  // iterable.
+  auto ports = model.element_registry.elements() | std::views::filter(is_port);
+  for (const auto& port : ports) {
     const auto port_it = uses_by_port.find(port.uid);
     if (port_it == uses_by_port.end()) {
       continue;
@@ -63,8 +67,8 @@ auto check_port_readback(const core::ReactorModel& model) -> nonstd::expected<vo
     // Sort the reactors so the error order is stable across runs.
     std::vector<core::ElementID> reactor_uids;
     reactor_uids.reserve(port_it->second.size());
-    for (const auto& [reactor_uid, uses] : port_it->second) {
-      reactor_uids.push_back(reactor_uid);
+    for (const auto& reactor_uses : port_it->second) {
+      reactor_uids.push_back(reactor_uses.first);
     }
     std::ranges::sort(reactor_uids);
     for (const auto reactor_uid : reactor_uids) {
@@ -73,7 +77,7 @@ auto check_port_readback(const core::ReactorModel& model) -> nonstd::expected<vo
         continue;
       }
       auto fqn_of = [](const core::Element* reaction) -> const std::string& { return reaction->fqn; };
-      error_messages.emplace_back(
+      std::ignore = error_messages.emplace_back(
           fmt::format("Reactions of one reactor may not use a port as both a trigger and an effect. The port {} "
                       "is a trigger of {} and an effect of {}.",
                       port.fqn, fmt::join(std::views::transform(uses.trigger_of, fqn_of), ", "),
@@ -82,7 +86,7 @@ auto check_port_readback(const core::ReactorModel& model) -> nonstd::expected<vo
   }
 
   if (!error_messages.empty()) {
-    return nonstd::unexpected{std::move(error_messages)};
+    return nonstd::make_unexpected(std::move(error_messages));
   }
 
   return {};

@@ -14,7 +14,7 @@
 // types whose layout is part of the ABI contract: they may never change
 // within a major ABI version.
 
-namespace xronos::abi::inline v1 {
+namespace xronos::abi::inline v2 {
 
 // Identifies an element (reactor, port, timer, reaction, ...) across the
 // boundary. Uids are assigned by the implementation, returned from the
@@ -47,6 +47,6 @@ enum class TriggerStatus : std::uint8_t {
   UnknownPhysicalEvent = 3,
 };
 
-} // namespace xronos::abi::inline v1
+} // namespace xronos::abi::inline v2
 
 #endif // XRONOS_ABI_TYPES_HH

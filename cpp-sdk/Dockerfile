@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1-labs@sha256:ad43eec41369d9ef94412c0d1eb3203d12218d01da225afc92a3aeba3a0e7796
+# syntax=docker/dockerfile:1-labs@sha256:36366b12c1dffb228bb25e9feffb73707b93388f084f4927d2b7686dba29e76a
 
 FROM scratch AS src
 WORKDIR /xronos/cpp-sdk
@@ -34,6 +34,8 @@ COPY --from=build /install /install
 FROM build AS pkgs-builder
 WORKDIR /xronos/cpp-sdk/build
 RUN cpack
+RUN --mount=from=configs,source=/check-binaries.sh,target=/check-binaries.sh \
+    bash /check-binaries.sh ../pkgs/*.deb ../pkgs/*.tar.gz
 
 FROM scratch AS pkgs
 COPY --from=pkgs-builder /xronos/cpp-sdk/pkgs /

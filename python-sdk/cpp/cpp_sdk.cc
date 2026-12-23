@@ -8,6 +8,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 
@@ -56,27 +57,27 @@ namespace py = pybind11;
 // Helper class that wraps arbitrary Python objects for handling in C++.
 class GilWrapper {
 private:
-  py::object object;
+  py::object object_;
 
 public:
   // This is called from Python and we should already hold the GIL
   explicit GilWrapper(py::object object)
-      : object{std::move(object)} {}
+      : object_{std::move(object)} {}
 
   ~GilWrapper() {
     // This is called from C++ and we need to acquire the GIL
     py::gil_scoped_acquire acquire;
-    auto ref = object.release();
+    auto ref = object_.release();
     ref.dec_ref();
   }
 
   GilWrapper(const GilWrapper&) = delete;
   GilWrapper(GilWrapper&&) = default;
-  auto operator=(const GilWrapper&) -> GilWrapper& = delete;
-  auto operator=(GilWrapper&&) -> GilWrapper& = default;
+  auto operator=(const GilWrapper&) & -> GilWrapper& = delete;
+  auto operator=(GilWrapper&&) & -> GilWrapper& = default;
 
   // This must be called while holding the GIL
-  [[nodiscard]] auto get() const -> py::object { return object; }
+  [[nodiscard]] auto get() const -> py::object { return object_; }
 };
 
 class PyReaction : public BaseReaction {
@@ -121,12 +122,12 @@ public:
         : python_sigint_handler(signal(SIGINT, SIG_DFL)) {}
     ~SigintHandler() {
       // Restore the Python handler
-      (void)signal(SIGINT, python_sigint_handler);
+      std::ignore = signal(SIGINT, python_sigint_handler);
     }
     SigintHandler(const SigintHandler&) = delete;
     SigintHandler(SigintHandler&&) = delete;
-    void operator=(const SigintHandler&) = delete;
-    void operator=(SigintHandler&&) = delete;
+    void operator=(const SigintHandler&) & = delete;
+    void operator=(SigintHandler&&) & = delete;
 
   private:
     void (*python_sigint_handler)(int){nullptr};
@@ -244,8 +245,8 @@ PYBIND11_MODULE(_cpp_sdk, mod, py::mod_gil_not_used()) {
            py::arg("source_location"));
 
   py::class_<Element>(mod, "Element")
-      .def_property_readonly("name", &Element::name)
-      .def_property_readonly("fqn", &Element::fqn)
+      .def_property_readonly("name", [](const Element& self) -> const std::string& { return self.name(); })
+      .def_property_readonly("fqn", [](const Element& self) -> const std::string& { return self.fqn(); })
       .def("add_attribute", &Element::add_attribute)
       .def("add_attributes", &Element::add_attributes<std::unordered_map<std::string, AttributeValue>>);
 
@@ -257,8 +258,8 @@ PYBIND11_MODULE(_cpp_sdk, mod, py::mod_gil_not_used()) {
                            .def(py::init<std::string_view, ReactorContext, std::function<void()>>(), py::arg("name"),
                                 py::arg("context"), py::arg("assemble_callback"));
 
-  reactor_class.def_property_readonly("startup", &PyReactor::startup)
-      .def_property_readonly("shutdown", &PyReactor::shutdown)
+  reactor_class.def_property_readonly("startup", [](const PyReactor& self) -> const Startup& { return self.startup(); })
+      .def_property_readonly("shutdown", [](PyReactor& self) -> Shutdown& { return self.shutdown(); })
       .def("add_reaction", &PyReactor::add_reaction, py::return_value_policy::reference, py::arg("name"),
            py::arg("deadline"), py::arg("source_location"))
       .def("connect",
@@ -290,8 +291,8 @@ PYBIND11_MODULE(_cpp_sdk, mod, py::mod_gil_not_used()) {
   py::class_<PeriodicTimer, Element>(mod, "PeriodicTimer")
       .def(py::init<std::string_view, ReactorContext, Duration, Duration>(), py::arg("name"), py::arg("context"),
            py::arg("period"), py::arg("offset"))
-      .def("offset", &PeriodicTimer::offset)
-      .def("period", &PeriodicTimer::period)
+      .def("offset", [](const PeriodicTimer& self) -> const Duration& { return self.offset(); })
+      .def("period", [](const PeriodicTimer& self) -> const Duration& { return self.period(); })
       .def("set_offset", &detail::set_timer_offset, py::arg("offset"))
       .def("set_period", &detail::set_timer_period, py::arg("period"));
 
@@ -318,8 +319,8 @@ PYBIND11_MODULE(_cpp_sdk, mod, py::mod_gil_not_used()) {
   py::class_<Metric, Element>(mod, "Metric")
       .def(py::init<std::string_view, ReactorContext, std::string_view, std::string_view>(), py::arg("name"),
            py::arg("context"), py::arg("description"), py::arg("unit"))
-      .def_property_readonly("description", &Metric::description)
-      .def_property_readonly("unit", &Metric::unit);
+      .def_property_readonly("description", [](const Metric& self) -> const std::string& { return self.description(); })
+      .def_property_readonly("unit", [](const Metric& self) -> const std::string& { return self.unit(); });
 
   py::class_<ReactionContext>(mod, "ReactionContext");
 
